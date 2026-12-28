@@ -36,6 +36,12 @@
     pick(0);
     // the first picture waits until it can be seen
     if(window.IntersectionObserver){ stage.classList.add('hold'); new IntersectionObserver(function(es){ es.forEach(function(e){ stage.classList.toggle('hold',!e.isIntersecting); }); },{threshold:.35}).observe(stage); } });
+  // landing page: a connector tile opens on hover, focus or tap, and one is always open
+  document.querySelectorAll('.plugs').forEach(function(box){ var tiles=[].slice.call(box.children), wait;
+    function open(t){ tiles.forEach(function(x){ var on=x===t; x.classList.toggle('open',on); x.querySelector('button').setAttribute('aria-expanded',on); }); }
+    tiles.forEach(function(t){ var b=t.querySelector('button'); b.onclick=function(){ clearTimeout(wait); open(t); }; b.onfocus=function(){ if(b.matches(':focus-visible')) open(t); };
+      t.onpointerenter=function(e){ if(e.pointerType!=='mouse'||!matchMedia('(min-width:1101px)').matches) return; clearTimeout(wait); wait=setTimeout(function(){ open(t); },90); }; t.onpointerleave=function(){ clearTimeout(wait); }; });
+    open(tiles[0]); });
   // permission card: internet test
   var nt=$('#nettest'); if(nt){ nt.addEventListener('click', async function(){ var out=$('#netout'); out.textContent='Trying…'; nt.disabled=true; try{ var d=await (await fetch('/apps/'+nt.dataset.slug+'/internet-test',{method:'POST'})).json(); var r=d.result||{}; out.textContent = r.reached_internet ? 'It reached a site it should not. Tell the family admin.' : r.reached_internet===false ? 'Blocked, as it should be. The app tried example.com and the host refused.' : 'The app did not answer. Try again in a few seconds.'; }catch(e){ out.textContent='Could not run the test.'; } nt.disabled=false; }); }
 })();

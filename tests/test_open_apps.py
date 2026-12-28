@@ -195,5 +195,14 @@ class WikimediaPictures(unittest.TestCase):
             self.assertEqual(w(same), same)
 
 
+class MadeUpSearch(unittest.TestCase):
+    def test_stand_in_words_find_a_picture(self):
+        api = "https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrsearch="
+        for q in ("Sample%201", "Sample+6+photo", "filetype%3Abitmap%20Sample%202", "This%20is%20a%20test%20answer."):
+            self.assertEqual(kit._findable(api + q + "&gsrlimit=8"), api + "lighthouse&gsrlimit=8")
+        for url in (api + "Taj%20Mahal", api + "sample%20of%20lace", "https://api.example.com/?search=Sample%201"):
+            self.assertEqual(kit._findable(url), url)
+
+
 if __name__ == "__main__":
     unittest.main()

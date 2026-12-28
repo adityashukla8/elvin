@@ -53,7 +53,7 @@ h1{font-size:clamp(42px,5vw,72px)}.flyw{position:relative;display:inline-block;w
 @supports (animation-timeline:view()){@media(prefers-reduced-motion:no-preference){
 .puffs,.cards,.near,.stand{animation:part linear both;animation-timeline:scroll(root);animation-range:0 100vh}.puffs{--far:150px}.cards{--far:46px}.stand{--far:-14px}.near{--far:-34px}
 @keyframes part{to{translate:0 var(--far)}}
-.landing .head,.landing .made,.landing .life li,.landing .words figure,.landing .part,.landing .tablewrap,.landing .close-in,.landing .hello{animation:rise cubic-bezier(.16,1,.3,1) both;animation-timeline:view();animation-range:entry 0% entry 55%}
+.landing .head,.landing .plugs,.landing .made,.landing .life li,.landing .words figure,.landing .part,.landing .tablewrap,.landing .close-in,.landing .hello{animation:rise cubic-bezier(.16,1,.3,1) both;animation-timeline:view();animation-range:entry 0% entry 55%}
 @keyframes rise{from{opacity:.25;translate:0 26px}}}}
 
 /* fine paper grain on each section, under its text */
@@ -182,3 +182,10 @@ details{border-top:1px solid var(--color-line);padding-top:14px;color:var(--colo
 .hold *,.hold *::before{animation-play-state:paused!important}
 @keyframes drop{from{opacity:0;transform:translateX(-64px) rotate(-5deg)}}@keyframes scan{0%{opacity:0;transform:translateY(-100%)}15%,85%{opacity:1}100%{opacity:0;transform:none}}@keyframes mark{from{background-color:transparent;color:inherit}}@keyframes pop{from{opacity:0;transform:translateY(10px) scale(.97)}}@keyframes out{from{opacity:1}to{opacity:0}}@keyframes lift2{from{transform:translateY(52px)}}@keyframes type{from{clip-path:inset(0 100% 0 0)}to{clip-path:inset(0)}}@keyframes up{from{opacity:0;transform:translateY(120px)}}@keyframes aside{from{opacity:0;transform:translateX(-60px)}}@keyframes turn{to{transform:rotate(360deg)}}@keyframes talk{to{transform:scaleY(.25)}}}
 @media(max-width:900px){.part,.part.flip{grid-template:"say" auto "stage" auto "picks" auto/minmax(0,1fr);gap:24px}.part.flip{margin-top:76px}.stage{min-height:0}.rows button{padding:15px 12px}.try .btn{flex:1 1 220px}}
+/* connectors: a row of tiles, the open one is wider and says what the service does */
+.plugs{list-style:none;margin:0;padding:0;display:flex;gap:12px;height:280px}.plugs li{position:relative;flex:1 1 0;min-width:0;overflow:hidden;border:1px solid var(--color-line);border-radius:24px;background:var(--color-paper)}
+.plugs button{font:inherit;color:inherit;position:absolute;inset:0;width:100%;padding:24px 16px;border:0;border-radius:inherit;background:none;cursor:pointer;display:flex;flex-direction:column;justify-content:space-between;align-items:flex-start;text-align:left}.plugs button:focus-visible{outline-offset:-4px}
+.plugs img{width:44px;height:44px;object-fit:contain;border-radius:10px}.plugs button span{font-weight:600;font-size:16px}.plugs .why{position:absolute;inset:0 0 0 auto;width:324px;padding:24px 26px 24px 0;display:flex;align-items:center;visibility:hidden;opacity:0;pointer-events:none}
+.plugs h3{font-size:23px}.plugs .why p{margin-top:10px;font-size:16px;line-height:1.5;color:var(--color-soft)}.plugs li.open{flex-grow:4;background:var(--color-tint);border-color:var(--color-accent)}.plugs li.open .why{visibility:visible;opacity:1}
+@media(prefers-reduced-motion:no-preference){.plugs li{transition:flex-grow .38s cubic-bezier(.16,1,.3,1),background-color .2s,border-color .2s}.plugs li.open .why{transition:opacity .22s ease-out .14s}}
+@media(max-width:1100px){.plugs{flex-direction:column;height:auto;gap:10px}.plugs li{flex:none}.plugs button{position:static;flex-direction:row;justify-content:flex-start;align-items:center;gap:16px;padding:16px 20px}.plugs img{width:36px;height:36px}.plugs .why{position:static;width:auto;padding:0 20px 20px;display:none}.plugs li.open .why{display:block}}

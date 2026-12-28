@@ -258,8 +258,18 @@ def _keep_picture(url, data, ctype):
         pass
 
 
+def _findable(url):
+    """In the test, AI answers are made-up words like "Sample 1". No picture has that name, so a Wikimedia search for one looks for a lighthouse."""
+    if not re.match(r"https://[\w.-]+\.(?:wikimedia|wikipedia|wikidata)\.org/", url):
+        return url
+    made_up = lambda m: m.group(1) + "lighthouse" if re.search(r"\bSample (\d|text)|This is a test answer", urllib.parse.unquote_plus(m.group(2))) else m.group(0)
+    return re.sub(r"([?&](?:gsrsearch|srsearch|gpssearch|search)=)([^&#]*)", made_up, url)
+
+
 def web_fetch(url):
     """GET one allowed address. Returns (bytes, content type). Small answers are kept for five minutes."""
+    if TESTING:
+        url = _findable(str(url))
     url = wiki_picture(re.sub(r"^http://", "https://", str(url)))
     url = urllib.parse.quote(url, safe="%/:=&?~#+!$,;'@()*[]|")
     _web_check(url)
