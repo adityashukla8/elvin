@@ -80,7 +80,7 @@ No network calls. No subprocess. No eval. Under 350 lines. No placeholder text l
 Everything the member sees must be plain language. The kit owns the design: never write CSS, HTML tags or inline styles yourself, compose the page from ctx helpers.
 Design for one person on a phone: open with the one figure they came for, then what needs doing next, then history or charts. Money is shown with the currency from ctx.currency.
 Reply with JSON only: {"app_py": str, "checks": [ {"method":"GET"|"POST", "path": str, "data": {str:str}?, "expect_text": str} ], "about": {"title": str, "description": str, "summary_fields": [str]}}
-checks must include: GET / expecting the title; one POST that adds a row through the kit form and then a GET / expecting that row's name. Never expect a date or an amount in a check, the kit reformats them. Never put an entry in the app yourself, it must open empty.
+checks must include: GET / expecting the title; one POST to /t/<table name>/add (the kit's own address, no other path saves a row) with every field the page needs to show that row, and then a GET / expecting that row's name. Never expect a date or an amount in a check, the kit reformats them. Never put an entry in the app yourself, it must open empty.
 """
 
 NARRATE_SYSTEM = """You put a safety verdict into two short spoken sentences for a family member who is not technical.

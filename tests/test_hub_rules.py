@@ -54,6 +54,12 @@ class Route(unittest.TestCase):
         self.assertEqual(self.do("is this safe? example.com/pay"), {"do": "check", "kind": "url", "text": "example.com/pay"})
         self.assertEqual(self.do("what is this bill", "bill.pdf")["kind"], "file")
 
+    def test_check_addresses(self):
+        for path in ("/add/feedings", "/feedings/add", "/feedings", "/t/feedings/add"):
+            self.assertEqual(router.check_path(path, ["feedings", "dogs"]), "/t/feedings/add")
+        self.assertEqual(router.check_path("/pay", ["feedings"]), "/pay")
+        self.assertEqual(router.check_path("/feedings/pay", ["feedings"]), "/feedings/pay")
+
     def test_makes(self):
         for text in ("Make me a book of what we spend each month", "I need an app for mum's medicines", "can you build a list of who to call",
                      "we want a tracker for school fees", "A list of who feeds the dog, and when"):

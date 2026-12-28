@@ -38,7 +38,7 @@ Rules:
   - form(table, fields=None, submit="Add a bill"): becomes one button that opens a panel with voice entry. Leave out fields the member fills in later, such as paid.
   - heading(text, sub), text(s), notice(s, kind="info|ok|warn|err"), link(text, href), button(text, "/path", id=1) which posts to your own POST page, section(*parts), page(*parts).
 - A page handler takes ctx and returns ctx.page(...) or ctx.redirect("/", msg="Saved").
-- ctx.form(table) posts to the kit, which saves the row and redirects back to "/" with a message. You never write the save code.
+- ctx.form(table) posts to the kit, which saves the row and redirects back to "/" with a message. You never write the save code. The address is /t/<table name>/add, so a check that adds a row is {"method": "POST", "path": "/t/bills/add", "data": {"name": "Water"}, "expect_text": "Water"}.
 - POST handlers for custom actions: @app.page("/pay", methods=("POST",)) then read ctx.posted["id"] (the submitted values).
 - Helpers: money(v), today(), parse_date(s), days_until(s), nice_date(s), due_words(s), esc(s). ctx.currency is the currency symbol. ctx.today is today's date string.
 - ctx.docs.list() returns the member's documents [{"id","name","size"}], ctx.docs.text(id) returns the text of one. Both are empty when the app has no document access. Do not parse documents with regexes beyond simple amount and date searches.

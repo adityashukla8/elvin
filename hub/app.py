@@ -13,7 +13,7 @@ from fastapi.staticfiles import StaticFiles
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
 import services as svc
-from router import route, classify_input
+from router import route, classify_input, check_path
 from spritesapi import Sprites, ApiError
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -563,6 +563,7 @@ def _app_checks(sprite, checks, base=""):
         m = (ch.get("method") or "GET").upper()
         path = ch.get("path") or "/"
         if m == "POST":
+            path = check_path(path, list((d.get("tables") or {}) if isinstance(d, dict) else []))
             st, body = svc.http("POST", url + path, urlencode(ch.get("data") or {}).encode(), {"content-type": "application/x-www-form-urlencoded"}, timeout=40, raw=True)
             if st not in (200, 303):
                 errs.append(f"check {i+1}: POST {path} answered {st}: {body[:200]!r}")

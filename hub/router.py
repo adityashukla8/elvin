@@ -103,6 +103,17 @@ def is_offer(text):
 
 
 PITCH = re.compile(r"\b(offer\w*|agent|scheme|savings? plan|investment|policy|guaranteed)\b", re.I)
+def check_path(path, tables):
+    """Rows are saved at /t/<table>/add. A check written as /add/bills or /bills means the same thing."""
+    if re.match(r"^/t/[a-z0-9_]+/(add|update|delete|toggle)$", path):
+        return path
+    words = [w for w in re.split(r"[^a-z0-9_]+", path.lower()) if w]
+    named = [t for t in tables if t in words]
+    if len(named) == 1 and all(w == named[0] or w in ("add", "new", "create", "save", "t") for w in words):
+        return f"/t/{named[0]}/add"
+    return path
+
+
 WHAT = "Describe an app your family needs. Or paste a link or message, attach a file or photo, or type out a money offer."
 
 
