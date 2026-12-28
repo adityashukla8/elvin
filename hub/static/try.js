@@ -21,10 +21,10 @@
   function working(kind, step){ var n=stage(kind,step), ol=el('ol','steps'); STEPS[kind].forEach(function(s,i){ var li=el('li',i<n?'past':i===n?'now':'',s); if(i===n) li.setAttribute('aria-current','step'); ol.appendChild(li); });
     var d=el('div','out'); d.appendChild(el('div','',null,el('h2','',kind==='make'?'Building your app':'Checking it now'),ol)); d.appendChild(el('p','notice',kind==='make'?'This usually takes a few minutes. You can leave this page open.':'Most checks take 10 to 30 seconds.')); return d; }
 
-  function shot(src){ var im=el('img'); im.src=src; im.alt='The page as it looked on the throwaway computer'; var box=el('div','shot-in',null,im), b=el('button','plain','Show the whole page'), fig=el('figure','shot'); b.type='button';
+  function shot(src, cap2){ var im=el('img'); im.src=src; im.alt=cap2||'The page as it looked on the throwaway computer'; var box=el('div','shot-in',null,im), b=el('button','plain','Show the whole page'), fig=el('figure','shot'); b.type='button';
     b.onclick=function(){ b.textContent=fig.classList.toggle('full')?'Show less':'Show the whole page'; };
     im.onload=function(){ if(im.offsetHeight<=342) b.remove(); };
-    fig.appendChild(box); fig.appendChild(el('figcaption','',null,el('span','','What the page looked like, opened away from your device'),b)); return fig; }
+    fig.appendChild(box); fig.appendChild(el('figcaption','',null,el('span','',cap2||'What the page looked like, opened away from your device'),b)); return fig; }
 
   function verdict(r, req){ var v=r.verdict||{}, d=el('div','out'), top=el('div','verdict '+(v.level||'unknown')), rs=(v.reasons||[]).slice();
     top.appendChild(el('h2','',r.level_word||'Could not check'));
@@ -48,8 +48,8 @@
     d.appendChild(el('details','',null,el('summary','','How this was checked'),how)); return d; }
 
   function made(j){ var r=j.result||{}, d=el('div','out'), top;
-    if(j.status==='done'){ top=el('div','verdict clear'); top.appendChild(el('h2','',r.title+' is ready')); top.appendChild(el('p','','Built and tested in '+Math.round(r.seconds)+' seconds, on its own computer with no internet.')); var a=el('a','btn primary','Open the app'); a.href='/a/'+r.slug+'/'; top.appendChild(a); d.appendChild(top); var c=el('a','','Change it, undo, or see what it can reach'); c.href='/apps/'+r.slug+'/card'; d.appendChild(c); }
-    else { top=el('div','verdict unknown'); top.appendChild(el('h2','',r.offline?'Apps are off right now':'Elf could not build this')); top.appendChild(el('p','',cap(r.error||'Something went wrong.'))); d.appendChild(top); d.appendChild(el('p','notice',r.offline?'Your request was not used up. You can still open a finished one.':'The half-built computer was destroyed. Try describing the app more simply.')); if(r.offline){ var row=el('div','acts'); [['medicines','Medicines'],['policies','Policies'],['spending','Spending']].forEach(function(x){ var a=el('a','btn','Open '+x[1]); a.href='/a/sample-'+x[0]+'/'; row.appendChild(a); }); d.appendChild(row); } }
+    if(j.status==='done'){ top=el('div','verdict clear'); top.appendChild(el('h2','',r.title+' is ready')); top.appendChild(el('p','','Built and tested in '+(r.seconds<100?Math.round(r.seconds)+' seconds':Math.round(r.seconds/60)+' minutes')+', on its own computer. '+((r.web||[]).length?'It can reach only '+r.web.slice(0,3).join(', ')+(r.web.length>3?' and '+(r.web.length-3)+' more sites':'')+'.':'It has no internet access.'))); var a=el('a','btn primary','Open the app'); a.href='/a/'+r.slug+'/'; top.appendChild(a); d.appendChild(top); if(r.cannot) d.appendChild(el('p','notice',r.cannot)); if(r.shot) d.appendChild(shot(r.shot,'The first screen, from its test in a real browser')); var c=el('a','','Change it, undo, or see what it can reach'); c.href='/apps/'+r.slug+'/card'; d.appendChild(c); }
+    else { top=el('div','verdict unknown'); top.appendChild(el('h2','',r.offline?'Apps are off right now':'Elf could not build this')); top.appendChild(el('p','',cap(r.error||'Something went wrong.'))); d.appendChild(top); d.appendChild(el('p','notice',r.offline?'Your request was not used up. You can still open a finished one.':'The half-built computer was destroyed. You can send it again, or say it in other words.')); if(r.offline){ var row=el('div','acts'); [['medicines','Medicines'],['policies','Policies'],['spending','Spending']].forEach(function(x){ var a=el('a','btn','Open '+x[1]); a.href='/a/sample-'+x[0]+'/'; row.appendChild(a); }); d.appendChild(row); } }
     return d; }
 
   function money(o){ var f=function(n){ return o.currency+Number(n).toLocaleString(o.currency==='₹'?'en-IN':undefined); }, d=el('div','out'), top=el('div','verdict '+o.level);

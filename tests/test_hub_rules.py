@@ -15,13 +15,13 @@ for name in ("FORBIDDEN", "def static_scan", "def irr"):
 class StaticScan(unittest.TestCase):
     def test_rejects_network_and_shell(self):
         for bad in ("import socket\n", "from urllib import request\n", "os.system('x')\n", "eval('1')\n", "open('f')\n"):
-            self.assertIsNotNone(ns["static_scan"]("from kit import *\napp = App('x')\n" + bad))
+            self.assertIsNotNone(ns["static_scan"]({"app_py": "from kit import *\napp = App('x')\n" + bad}))
 
     def test_accepts_plain_kit_app(self):
-        self.assertIsNone(ns["static_scan"]("from kit import *\nimport datetime\napp = App('Bills')\n"))
+        self.assertIsNone(ns["static_scan"]({"app_py": "from kit import *\nimport datetime\napp = App('Bills')\n"}))
 
     def test_rejects_placeholder(self):
-        self.assertIsNotNone(ns["static_scan"]("from kit import *\napp = App('x')\n# TODO later\n"))
+        self.assertIsNotNone(ns["static_scan"]({"app_py": "from kit import *\napp = App('x')\n# TODO later\n"}))
 
 
 class Offer(unittest.TestCase):

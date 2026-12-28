@@ -4,7 +4,7 @@
 Idempotent. Needs .env (see .example.env) with an organization token. Run:  python3 ops/setup.py [step...]
 Steps: templates, checkers, services, hub, samples, grants, automations, all (default).
 """
-import json, os, sys, time
+import io, json, os, sys, tarfile, time
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
@@ -24,7 +24,10 @@ OWNERS = {"dad": ["hm-app", "hm-owner-dad", "hm-docs-dad"], "mum": ["hm-app", "h
 
 def read(rel):
     raw = open(os.path.join(ROOT, rel), "rb").read()
-    return raw if rel.endswith((".woff2", ".webp")) else raw.decode()
+    return raw if rel.endswith((".woff2", ".webp", ".js", ".css", ".json")) else raw.decode()
+
+
+KIT = ["kit.py", "serve.py", "openpage.py", "elf.js"] + ["lib/" + n for n in sorted(os.listdir(os.path.join(ROOT, "kit/lib")))]
 
 
 def ensure(name, labels, limit):
@@ -38,12 +41,26 @@ def own(sprite, path):
     S.exec(sprite, f"sudo chown -R sprite:sprite {path}", timeout_ms=60000)
 
 
+def template_name(owner):
+    return "hm-x-template-app-" + ("visitor" if owner == "guest" else owner)
+
+
+def push_kit(sprite, to):
+    """Sends the kit as one archive, which is much quicker than file by file."""
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as t:
+        for f in KIT:
+            t.add(os.path.join(ROOT, "kit", f), arcname=f)
+    S.write_file(sprite, "/tmp/kit.tgz", buf.getvalue())
+    r = S.exec(sprite, f"sudo mkdir -p {to} && sudo rm -rf {to}/* && sudo tar xzf /tmp/kit.tgz -C {to} --no-same-owner && sudo rm /tmp/kit.tgz && echo ok", timeout_ms=60000)
+    assert "ok" in r["stdout"], r["stderr"]
+
+
 def templates():
     # app template: kit + sample app, no internet
     T = "hm-x-template-app"
     ensure(T, ["hm-app"], E.get("APP_SPEND_LIMIT", "0.15"))
-    for f in ("kit.py", "serve.py"):
-        S.write_file(T, f"/home/sprite/app/kit/{f}", read(f"kit/{f}"))
+    push_kit(T, "/home/sprite/app/kit")
     S.write_file(T, "/home/sprite/app/versions/v1/app.py", read("kit/sample_app.py"))
     S.write_file(T, "/home/sprite/app/versions/v1/checks.json", json.dumps([{"method": "GET", "path": "/", "expect_text": "Bills due"}]))
     S.write_file(T, "/home/sprite/app/versions/v1/about.json", json.dumps({"title": "Bills due", "description": "sample"}))
@@ -55,15 +72,18 @@ def templates():
     cp = S._last(S.checkpoint(T, comment="kit " + time.strftime("%Y%m%d%H%M")))
     cid = S.latest_checkpoint(T)
     for o, labels in OWNERS.items():
-        n = f"hm-x-template-app-{o}"
-        if S.exists(n):
-            S.delete(n)
-            time.sleep(2)
-        S.fork(T, cid, n)
-        time.sleep(2)
+        n = template_name(o)
+        if S.exists(n):  # updated in place: a deleted name can stay reserved, and forking to it then fails
+            push_kit(n, "/home/sprite/app/kit")
+            own(n, "/home/sprite/app")
+            S.restart_service(n, "http")
+        else:
+            S.fork(T, cid, n)
         S.set_labels(n, labels)
         S.set_spend_limit(n, E.get("APP_SPEND_LIMIT", "0.15"))
-        S.checkpoint(n, "v1", f"owner template {o}")
+        S.set_policy(n, S.DENY_ALL)
+        assert wait_http(S, n, 8080, "/elf/about"), n + " did not start"
+        S.checkpoint(n, comment="kit " + time.strftime("%Y%m%d%H%M"))
         print("owner template", n, labels)
 
 
@@ -74,20 +94,19 @@ def checkers():
     r = S.exec(C, "which zbarimg pdftotext tesseract >/dev/null && python3 -c 'import playwright, pyaxmlparser, PIL' 2>/dev/null && echo ready || echo missing", timeout_ms=30000)
     if "ready" not in r["stdout"]:
         S.exec(C, "sudo apt-get update -qq; sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq zbar-tools poppler-utils tesseract-ocr unzip file; python3 -m pip install --quiet --user playwright pyaxmlparser pillow; PATH=$HOME/.local/bin:$PATH python3 -m playwright install --with-deps chromium", timeout_ms=600000)
-    S.write_file(C, "/home/sprite/check/run.py", read("checker/run.py"))
-    S.exec(C, "mkdir -p /home/sprite/job", timeout_ms=20000)
-    own(C, "/home/sprite/check /home/sprite/job")
-    S.checkpoint(C, comment="checker " + time.strftime("%Y%m%d%H%M"))
-    cid = S.latest_checkpoint(C)
     CS = "hm-x-template-check-sealed"
-    if S.exists(CS):
-        S.delete(CS)
-        time.sleep(2)
-    S.fork(C, cid, CS)
-    time.sleep(2)
-    S.set_policy(CS, S.DENY_ALL)
-    S.set_spend_limit(CS, "0.25")
-    S.checkpoint(CS, comment="sealed checker")
+    for n in (C, CS):
+        if n == CS and not S.exists(CS):
+            S.fork(C, S.latest_checkpoint(C), CS)
+        for f in ("run.py", "apptest.py"):
+            S.write_file(n, "/home/sprite/check/" + f, read("checker/" + f))
+        push_kit(n, "/home/sprite/appkit")  # freshly built apps are opened here in a real browser
+        S.exec(n, "mkdir -p /home/sprite/job", timeout_ms=20000)
+        own(n, "/home/sprite/check /home/sprite/job /home/sprite/appkit")
+        if n == CS:
+            S.set_policy(CS, S.DENY_ALL)
+            S.set_spend_limit(CS, "0.25")
+        S.checkpoint(n, comment="checker " + time.strftime("%Y%m%d%H%M"))
     print("checkers done")
 
 
@@ -126,7 +145,7 @@ def samples():
     """Three finished apps any visitor can open and nobody can change. Each has its own sealed Sprite."""
     rows = []
     for n, (who, var, data, names) in SAMPLES.items():
-        sp, tmpl = f"hm-x-app-sample-{n}", "hm-x-template-app-guest"
+        sp, tmpl = f"hm-x-app-sample-{n}", template_name("guest")
         if S.exists(sp):
             S.delete(sp)
             time.sleep(2)
@@ -176,7 +195,8 @@ def hub():
     H = "hm-hub"
     ensure(H, ["hm-hub"], E.get("HUB_SPEND_LIMIT", "1.50"))
     S.exec(H, "python3 -c 'import fastapi, uvicorn, jinja2, multipart' 2>/dev/null || python3 -m pip install --quiet --user fastapi uvicorn jinja2 python-multipart", timeout_ms=400000)
-    files = {"app.py": "hub/app.py", "services.py": "hub/services.py", "router.py": "hub/router.py", "spritesapi.py": "ops/spritesapi.py", "kit/kit.py": "kit/kit.py", "kit/serve.py": "kit/serve.py", "kit/KIT.md": "kit/KIT.md"}
+    files = {"app.py": "hub/app.py", "services.py": "hub/services.py", "router.py": "hub/router.py", "spritesapi.py": "ops/spritesapi.py", "kit/KIT.md": "kit/KIT.md", "kit/OPEN.md": "kit/OPEN.md"}
+    files.update({f"kit/{f}": f"kit/{f}" for f in KIT})
     for base, _, names in os.walk(os.path.join(ROOT, "hub/static")):
         for n in names:
             rel = os.path.relpath(os.path.join(base, n), os.path.join(ROOT, "hub"))

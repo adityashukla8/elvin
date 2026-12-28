@@ -227,7 +227,7 @@ class Sprites:
     def restore(self, name, cid):
         return self._req("POST", f"/sprites/{name}/restore", body={"id": cid}, timeout=300)
 
-    def fork(self, source, cid, new_name, ephemeral=False, retries=4):
+    def fork(self, source, cid, new_name, ephemeral=False, retries=6):
         body = {"id": cid, "new_sprite_name": new_name}
         if ephemeral:
             body["ephemeral_disk"] = True
@@ -236,7 +236,7 @@ class Sprites:
                 return self._req("POST", f"/sprites/{source}/fork", body=body, timeout=300)
             except ApiError as e:
                 code = e.body.get("code") if isinstance(e.body, dict) else None
-                if e.status in (409, 429) or code == "fork_source_busy":
+                if "idempotency_conflict" not in str(e.body) and (e.status in (409, 429) or code == "fork_source_busy"):
                     time.sleep(3 * (attempt + 1))
                     continue
                 raise

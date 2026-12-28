@@ -11,7 +11,7 @@ import os, re
 IMAGE = (".jpg", ".jpeg", ".png", ".webp", ".gif", ".heic")
 URL = re.compile(r"(?:https?://|www\.)\S+|\b[\w-]+(?:\.[\w-]+)*\.(?:com|org|net|in|co|io|app|dev|info|xyz|top|shop|site|online|live|club|uk|us|de|eu|me|ly|gl|link|click|bank|gov|edu)\b(?:/\S*)?", re.I)
 MAIL_HEAD = re.compile(r"^\s*(from|subject|reply-to):|dear (customer|user|sir|madam)", re.I | re.M)
-THING = r"(app|tracker|list|calculator|reminder|planner|log|logbook|book|register|page|tool|diary|checklist|ledger|calendar|organi[sz]er|chart|website)s?"
+THING = r"(something (?:that|to|which|where|for)|app|tracker|list|calculator|reminder|planner|log|logbook|book|register|page|tool|diary|checklist|ledger|calendar|organi[sz]er|chart|website|site|webpage|game|quiz|puzzle|map|globe|gallery|museum|dashboard|timer|counter|converter|translator|simulator|story ?book|storyteller|album|scrapbook|generator|finder|viewer|player|board|tour|world|wheel|flash ?cards?|recipe box|cook ?book|budget|journal)s?"
 MAKE = re.compile(r"^\W*(hey elf\W*)?((please|can|could|would|will|you|i|we|want|need|to|like|just|elf)\W+)*(make|build|create|design|set up)\b"
                   r"|\b(make|build|create|need|want|like)\b[^.?!\n]{0,40}\b" + THING + r"\b", re.I)
 SUSPECT = re.compile(r"\b(won|winner|prize|lottery|kyc|otp|pin|cvv|blocked|suspend\w*|verify|refund|parcel|courier|customs|gift ?card|urgent\w*|arrest\w*|police|expire\w*|expiring|whatsapp|telegram|upi|click|claim|password|bank|account|job offer|loan approved)\b", re.I)
@@ -133,7 +133,7 @@ def route(text, upload_name=None, prev=""):
     head = MAIL_HEAD.search(t)
     if len(t) < 120 and re.match(r"\W*(an?|one|our|my)\s[^.?!]{0,40}\b" + THING + r"\b", t, re.I) and not (head or URL.search(t) or SUSPECT.search(t) or JUDGE.search(t) or amounts(t)):
         return {"do": "make", "text": t}
-    if MAKE.search(t) and not head and len(t) < 600 and not (URL.search(t) and JUDGE.search(t)):
+    if MAKE.search(t) and not head and (len(t) < 600 or MAKE.match(t) and len(t) < 4000) and not (URL.search(t) and JUDGE.search(t)):
         return {"do": "make", "text": t}
     if is_offer(t) and not head:
         v, assumed, missing = parse_offer(t)

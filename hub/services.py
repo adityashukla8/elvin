@@ -35,6 +35,18 @@ def http(method, url, data=None, headers=None, timeout=60, raw=False):
         return (0, {"error": str(e)[:200]})
 
 
+def fetch(method, url, data=None, headers=None, timeout=60):
+    """Like http, for answers of any kind. Returns (status, bytes, content type)."""
+    req = urllib.request.Request(url, data=data, headers=headers or {}, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return r.status, r.read(), r.headers.get("content-type", "application/octet-stream")
+    except urllib.error.HTTPError as e:
+        return e.code, e.read(), e.headers.get("content-type", "application/json")
+    except Exception:
+        return 0, b"", ""
+
+
 def _j(b):
     try:
         return json.loads(b)
@@ -44,7 +56,8 @@ def _j(b):
 
 # ---- builder and records -------------------------------------------------
 def builder(path, body, timeout=240):
-    return http("POST", INTERNAL.format(service="build", sprite="hm-builder") + path, body, timeout=timeout)
+    st, d = http("POST", INTERNAL.format(service="build", sprite="hm-builder") + path, body, timeout=timeout)
+    return (d.pop("_status", st) if isinstance(d, dict) else st), d  # long jobs answer 200 at once and put the outcome inside
 
 
 def records(path, folder=None):

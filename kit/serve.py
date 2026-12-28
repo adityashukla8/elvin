@@ -7,4 +7,7 @@ path = os.path.join(APP_DIR, "versions", cur, "app.py")
 spec = importlib.util.spec_from_file_location("app", path)
 mod = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mod)
+page = os.path.join(APP_DIR, "versions", cur, "page.html")
+if os.path.exists(page):
+    mod.app.page_path = page
 mod.app.run(int(os.environ.get("PORT", "8080")))

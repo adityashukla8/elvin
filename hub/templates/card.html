@@ -12,7 +12,8 @@
 <section class="card" id="perm"><h2>What this app can and cannot do</h2>
 <ul class="facts">
 <li>It runs on its own computer, <code>{{ facts.sprite }}</code>{% if facts.status %} ({{ facts.status }}){% endif %}.</li>
-<li>Internet: {% if facts.policy and facts.policy.rules %}blocked by the host for every address{% else %}not restricted{% endif %}.</li>
+{% set open_to = (facts.policy.rules if facts.policy else [])|selectattr('action','equalto','allow')|map(attribute='domain')|list %}
+<li>Internet: {% if not facts.policy or not facts.policy.rules %}not restricted{% elif open_to %}only {{ open_to|join(', ') }}. The host blocks every other address{% else %}blocked by the host for every address{% endif %}.</li>
 <li>Documents: {% if 'hm-docs-' ~ app.owner in (facts.labels or []) and app.needs_docs %}may read {{ MEMBERS[app.owner].name }}'s own folder only{% else %}none{% endif %}.</li>
 <li>Who can open it: {{ MEMBERS[app.owner].name if app.owner in MEMBERS else 'the guest who made it' }} and the family admin, through this page.</li>
 <li>Labels the host sees: {{ facts.labels|join(', ') }}.</li>

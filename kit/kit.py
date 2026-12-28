@@ -6,12 +6,21 @@ records service (the member's own documents) when the app is allowed to.
 import datetime as _dt
 import html as _html
 import json
+import mimetypes
 import os
 import re
 import sqlite3
+import time
+import uuid
+import urllib.error
 import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+try:
+    import openpage
+except ImportError:
+    openpage = None  # apps made before open pages existed
 
 APP_DIR = os.environ.get("APP_DIR", "/home/sprite/app")
 DATA_DIR = os.path.join(APP_DIR, "data")
@@ -20,6 +29,13 @@ DB_PATH = os.path.join(DATA_DIR, "app.db")
 DOCS_URL = os.environ.get("DOCS_URL", "")          # http://docs-dad--hm-records.sprite.internal
 CURRENCY = os.environ.get("CURRENCY", "₹")
 OWNER = os.environ.get("OWNER", "family")
+
+WEB_HOSTS = [h for h in os.environ.get("WEB_HOSTS", "").split(",") if h]   # the network policy allows the same list and nothing else
+TESTING = os.environ.get("ELF_TEST") == "1"
+FILES_DIR = os.path.join(DATA_DIR, "files")
+HERE = os.path.dirname(os.path.abspath(__file__))
+MAX_FILE = 12 * 1024 * 1024
+MAX_FILES_TOTAL = 400 * 1024 * 1024
 
 FIELD_TYPES = {"text", "number", "money", "date", "bool", "choice", "note"}
 
@@ -103,7 +119,7 @@ class Table:
     def add(self, **values):
         names = [f["name"] for f in self.fields if f["name"] in values]
         with self.app.db() as c:
-            c.execute(f'INSERT INTO "{self.name}" (created, {", ".join(chr(34)+n+chr(34) for n in names)}) VALUES (?{", ?"*len(names)})',
+            c.execute(f'INSERT INTO "{self.name}" (created{"".join(", " + chr(34) + n + chr(34) for n in names)}) VALUES (?{", ?"*len(names)})',
                       [today()] + [self._store(n, values[n]) for n in names])
             return c.execute("SELECT last_insert_rowid()").fetchone()[0]
 
@@ -174,6 +190,55 @@ class Docs:
     def text(self, file_id):
         d = self._get(f"/text/{file_id}")
         return (d or {}).get("text", "")
+
+
+class _SameHosts(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        _web_check(newurl)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+_OPENER = urllib.request.build_opener(_SameHosts)
+_CACHE = {}
+
+
+def _web_check(url):
+    u = urllib.parse.urlparse(url)
+    if u.scheme != "https" or (u.hostname or "") not in WEB_HOSTS or u.port not in (None, 443):
+        raise ValueError(f"This app is not allowed to reach {u.hostname or url[:60]}. It may reach: {', '.join(WEB_HOSTS) or 'nothing'}.")
+
+
+def web_fetch(url):
+    """GET one allowed address. Returns (bytes, content type). Small answers are kept for five minutes."""
+    url = re.sub(r"^http://", "https://", str(url))
+    url = urllib.parse.quote(url, safe="%/:=&?~#+!$,;'@()*[]|")
+    _web_check(url)
+    hit = _CACHE.get(url)
+    if hit and hit[0] > time.time():
+        return hit[1], hit[2]
+    req = urllib.request.Request(url, headers={"user-agent": "family-app-kit/1.0", "accept": "*/*"})
+    try:
+        with _OPENER.open(req, timeout=25) as r:
+            data, ctype = r.read(MAX_FILE + 1), r.headers.get("content-type", "application/octet-stream")
+    except urllib.error.HTTPError as e:
+        raise ValueError(f"{urllib.parse.urlparse(url).hostname} answered {e.code}.")
+    except urllib.error.URLError:
+        raise ValueError(f"{urllib.parse.urlparse(url).hostname} could not be reached.")
+    if len(data) > MAX_FILE:
+        raise ValueError("That file is too large.")
+    if len(data) < 600_000:
+        if len(_CACHE) > 150:
+            _CACHE.clear()
+        _CACHE[url] = (time.time() + 300, data, ctype)
+    return data, ctype
+
+
+def web_text(url):
+    return web_fetch(url)[0].decode("utf-8", "replace")
+
+
+def web_json(url):
+    return json.loads(web_fetch(url)[0])
 
 
 LOOKS = {  # accent, deep accent, wash, sky top
@@ -504,6 +569,15 @@ class App:
         self.routes = {}
         self.summary_fn = summary
         self.docs = Docs()
+        self.actions = {}
+        self.page_path = None  # set by serve.py when the version has its own page.html
+
+    def action(self, name):
+        """Server code the page can call with Elf.run(name, data). The function takes a dict and returns anything JSON can hold."""
+        def deco(fn):
+            self.actions[name] = fn
+            return fn
+        return deco
 
     def db(self):
         c = sqlite3.connect(DB_PATH)
@@ -600,6 +674,98 @@ class App:
             return self._redirect(out[1])
         return 200, "text/html", (out or "").encode()
 
+    # ---- apps that bring their own page ----------------------------------
+    def handle_open(self, method, raw_path, body):
+        """Everything page.html can ask for. Returns None when the path is not one of these."""
+        u = urllib.parse.urlparse(raw_path)
+        path, query = u.path, {k: v[0] for k, v in urllib.parse.parse_qs(u.query).items()}
+        if method == "GET" and path == "/":
+            return 200, "text/html", openpage.assemble(open(self.page_path, encoding="utf-8").read()).encode()
+        if method == "GET" and path == "/elf.js":
+            return 200, "text/javascript", open(os.path.join(HERE, "elf.js"), "rb").read()
+        m = re.match(r"^/(lib|files)/([A-Za-z0-9_][A-Za-z0-9_.-]*)$", path)
+        if m and method == "GET":
+            f = os.path.join(os.path.join(HERE, "lib") if m.group(1) == "lib" else FILES_DIR, m.group(2))
+            if not os.path.isfile(f):
+                return 404, "application/json", b'{"error":"That file does not exist."}'
+            return 200, mimetypes.guess_type(f)[0] or "application/octet-stream", open(f, "rb").read()
+        if not path.startswith("/api/"):
+            return None
+        try:
+            out = self._api(method, path[5:], query, body)
+        except (ValueError, KeyError, TypeError) as e:
+            return 400, "application/json", json.dumps({"error": str(e)[:300] or "That did not work."}).encode()
+        return out if isinstance(out, tuple) else (200, "application/json", json.dumps(out, default=str).encode())
+
+    def _api(self, method, what, query, body):
+        if what == "media" and method == "GET":
+            data, ctype = web_fetch(query.get("url", ""))
+            if not re.match(r"(image|audio|video|font)/", ctype):
+                raise ValueError("That address is not a picture, sound or video.")
+            return 200, ctype, data
+        if what == "upload" and method == "POST":
+            return self._save_file(query.get("type", ""), body)
+        d = json.loads(body or b"{}") if method == "POST" else {}
+        if what.startswith("t/"):
+            t = self.tables.get(what[2:])
+            if not t:
+                raise ValueError(f"There is no table called {what[2:]}.")
+            if method == "GET":
+                return t.all()
+            values = {k: v for k, v in (d.get("values") or {}).items() if t.field(k)}
+            if d.get("op") == "add":
+                return t.get(t.add(**values))
+            if d.get("op") == "update":
+                t.update(int(d["id"]), **values)
+                return t.get(int(d["id"]))
+            if d.get("op") == "remove":
+                t.delete(int(d["id"]))
+                return {"ok": True}
+            raise ValueError("op must be add, update or remove.")
+        if what == "kv":
+            with self.db() as c:
+                c.execute("CREATE TABLE IF NOT EXISTS _kv (key TEXT PRIMARY KEY, value TEXT)")
+                if method == "GET":
+                    r = c.execute("SELECT value FROM _kv WHERE key=?", (query.get("key", ""),)).fetchone()
+                    return {"value": json.loads(r[0]) if r else None}
+                value = json.dumps(d.get("value"))
+                if len(value) > 2_000_000:
+                    raise ValueError("That is too much to keep under one name.")
+                c.execute("INSERT OR REPLACE INTO _kv(key, value) VALUES(?,?)", (str(d["key"])[:200], value))
+                return {"ok": True}
+        if what.startswith("x/") and method == "POST":
+            fn = self.actions.get(what[2:])
+            if not fn:
+                raise ValueError(f"There is no action called {what[2:]}.")
+            return fn(d)
+        if what == "web" and method == "POST":
+            data, ctype = web_fetch(d.get("url", ""))
+            text = data.decode("utf-8", "replace")
+            try:
+                return json.loads(text)
+            except ValueError:
+                return text
+        if what == "docs":
+            return {"text": self.docs.text(query["id"])} if query.get("id") else self.docs.list()
+        if what in ("ai", "remind") and TESTING:  # the hub answers these for a real app
+            if what == "remind":
+                return [] if method == "GET" else {"id": 1, "ok": True}
+            return {"text": "This is a test answer.", "data": {}}
+        return 404, "application/json", b'{"error":"That is not part of this app."}'
+
+    def _save_file(self, ctype, body):
+        ext = {"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp", "image/gif": ".gif", "application/pdf": ".pdf", "text/plain": ".txt", "text/csv": ".csv",
+               "audio/webm": ".weba", "audio/mpeg": ".mp3", "audio/mp4": ".m4a", "audio/wav": ".wav", "video/mp4": ".mp4", "video/webm": ".webm"}.get(ctype.split(";")[0].strip().lower(), ".bin")
+        os.makedirs(FILES_DIR, exist_ok=True)
+        if not body or len(body) > MAX_FILE:
+            raise ValueError("Files can be up to 12 MB.")
+        if sum(e.stat().st_size for e in os.scandir(FILES_DIR)) + len(body) > MAX_FILES_TOTAL:
+            raise ValueError("This app's space for files is full.")
+        name = uuid.uuid4().hex[:16] + ext
+        with open(os.path.join(FILES_DIR, name), "wb") as f:
+            f.write(body)
+        return {"name": name, "url": "files/" + name}
+
     def _redirect(self, to, msg=None):
         if msg:
             to += ("&" if "?" in to else "?") + "msg=" + urllib.parse.quote(msg)
@@ -617,7 +783,8 @@ class App:
                 body = self.rfile.read(n) if n else b""
                 base = self.headers.get("x-elf-base", "")
                 try:
-                    code, ctype, data = app.handle(method, self.path, body, base)
+                    out = app.handle_open(method, self.path, body) if app.page_path else None
+                    code, ctype, data = out or app.handle(method, self.path, body, base)
                 except Exception as e:
                     code, ctype, data = 500, "text/html", app.render("Something went wrong", f"<div class='notice err'>{esc(str(e)[:300])}</div>", Ctx(app, method, self.path, {}, {}, base)).encode()
                 if code == 303:
@@ -630,6 +797,9 @@ class App:
                 self.send_response(code)
                 self.send_header("content-type", ctype + ("; charset=utf-8" if ctype.startswith("text/") else ""))
                 self.send_header("content-length", str(len(data)))
+                if app.page_path and TESTING:  # the hub sends the same rules for a real app
+                    self.send_header("access-control-allow-origin", "*")
+                    self.send_header("content-security-policy", openpage.csp(f"http://{self.headers.get('host')}/"))
                 self.end_headers()
                 self.wfile.write(data)
 
@@ -653,4 +823,4 @@ class _Conn:
         self.c.close()
 
 
-__all__ = ["App", "Table", "Ctx", "money", "today", "parse_date", "days_until", "nice_date", "due_words", "esc", "CURRENCY", "OWNER"]
+__all__ = ["App", "Table", "Ctx", "money", "today", "parse_date", "days_until", "nice_date", "due_words", "esc", "web_json", "web_text", "CURRENCY", "OWNER"]

@@ -1,0 +1,43 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>World gallery</title>
+<link rel="stylesheet" href="lib/fonts.css"><script src="lib/d3.min.js"></script><script src="lib/topojson-client.min.js"></script>
+<style>
+:root{--night:#171412;--wall:#efe6d8;--ink:#2a211a;--brass:#d9a441}
+*{box-sizing:border-box}html,body{margin:0;height:100%;overflow:hidden;background:var(--night);color:var(--wall);font:400 17px/1.45 Onest,sans-serif}
+canvas{display:block;width:100%;height:100%;touch-action:none}.view{position:fixed;inset:0}.view[hidden]{display:none}
+h1{position:absolute;left:20px;top:16px;margin:0;font:600 clamp(34px,7vw,72px)/1 "Brygada 1918",serif;pointer-events:none}
+button{min-height:48px;min-width:48px;border:0;border-radius:6px;background:var(--brass);color:#1b1408;font:600 17px Onest,sans-serif;padding:0 18px}button:focus-visible,select:focus-visible{outline:3px solid #fff;outline-offset:2px}
+.bar{position:absolute;left:20px;right:20px;bottom:20px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}select{min-height:48px;font:inherit;padding:0 12px;border-radius:6px;max-width:60vw}
+.pad{margin-left:auto;display:flex;gap:8px}#card{position:absolute;left:20px;right:20px;bottom:88px;max-width:440px;max-height:50dvh;overflow:auto;background:var(--wall);color:var(--ink);padding:18px;border-radius:6px}#card h2{margin:0 0 4px;font:600 24px/1.15 "Brygada 1918",serif}#card p{margin:6px 0}
+#say{position:absolute;left:20px;top:calc(28px + clamp(34px,7vw,72px));margin:0}
+</style></head><body>
+<section class="view" id="world"><canvas id="globe" aria-label="Globe. Drag to turn it, press a country to visit."></canvas><h1>World gallery</h1><p id="say">Turn the globe and press a country</p>
+<div class="bar"><select id="pick" aria-label="Country"></select><button id="go">Visit</button><span id="count"></span></div></section>
+<section class="view" id="room" hidden><canvas id="hall" aria-label="Gallery room"></canvas><h1 id="place"></h1><div id="card" hidden></div>
+<div class="bar"><button id="back">Globe</button><div class="pad"><button id="left" aria-label="Turn left">◀</button><button id="fwd" aria-label="Walk forward">▲</button><button id="right" aria-label="Turn right">▶</button></div></div></section>
+<script type="module">
+import * as THREE from "three";
+const $=id=>document.getElementById(id), still=matchMedia("(prefers-reduced-motion:reduce)").matches, dpr=Math.min(devicePixelRatio,2);
+const w=await (await fetch("lib/countries-110m.json")).json(), lands=topojson.feature(w,w.objects.countries).features;
+for(const n of lands.map(f=>f.properties.name).sort()) $("pick").add(new Option(n,n)); $("pick").value=await Elf.get("last","India");
+const c=$("globe"), x=c.getContext("2d"), proj=d3.geoOrthographic(), path=d3.geoPath(proj,x); let rot=[-79,-22];
+function globe(){ const W=innerWidth,H=innerHeight; c.width=W*dpr; c.height=H*dpr; x.setTransform(dpr,0,0,dpr,0,0); proj.translate([W/2,H/2+20]).scale(Math.min(W*.46,H*.36)).rotate(rot);
+ x.beginPath(); path({type:"Sphere"}); x.fillStyle="#29353a"; x.fill(); for(const f of lands){ x.beginPath(); path(f); x.fillStyle=f.properties.name===$("pick").value?"#d9a441":"#efe6d8"; x.fill(); x.strokeStyle="#171412"; x.lineWidth=.6; x.stroke(); } }
+let down=null; c.onpointerdown=e=>{down={x:e.clientX,y:e.clientY,r:[...rot],m:0}; c.setPointerCapture(e.pointerId)}; c.onpointermove=e=>{ if(!down) return; const a=e.clientX-down.x,b=e.clientY-down.y; down.m=Math.max(down.m,Math.hypot(a,b)); rot=[down.r[0]+a*.35,Math.max(-80,Math.min(80,down.r[1]-b*.35))]; globe(); };
+c.onpointerup=e=>{ const d=down; down=null; if(d.m>6) return; const p=proj.invert([e.clientX,e.clientY]), f=p&&lands.find(f=>d3.geoContains(f,p)); if(f){ $("pick").value=f.properties.name; visit(); } };
+$("pick").onchange=globe; addEventListener("resize",()=>{globe(); size();}); globe();
+const count=async()=>{ const n=(await Elf.rows("seen")).length; $("count").textContent=n?n+" works seen":""; }; count();
+let R,S,C,art=[],on=false,yaw=0,held={}; function size(){ if(!R) return; R.setSize(innerWidth,innerHeight,false); C.aspect=innerWidth/innerHeight; C.updateProjectionMatrix(); }
+async function visit(){ const n=$("pick").value; Elf.set("last",n); $("world").hidden=true; $("room").hidden=false; $("place").textContent=n; $("card").hidden=true;
+ R=R||new THREE.WebGLRenderer({canvas:$("hall"),antialias:true}); R.setPixelRatio(dpr); S=new THREE.Scene(); S.background=new THREE.Color("#171412"); C=new THREE.PerspectiveCamera(65,1,.1,60); C.position.set(0,1.6,9); yaw=0; size();
+ S.add(new THREE.HemisphereLight("#fff6e6","#6b5a48",3)); const floor=new THREE.Mesh(new THREE.PlaneGeometry(8,24),new THREE.MeshStandardMaterial({color:"#7a5a3c"})); floor.rotation.x=-Math.PI/2; S.add(floor);
+ for(const s of [-1,1]){ const q=new THREE.Mesh(new THREE.PlaneGeometry(24,4.5),new THREE.MeshStandardMaterial({color:"#efe6d8"})); q.position.set(4*s,2.25,0); q.rotation.y=-s*Math.PI/2; S.add(q); } const end=new THREE.Mesh(new THREE.PlaneGeometry(8,4.5),new THREE.MeshStandardMaterial({color:"#b5533c"})); end.position.set(0,2.25,-12); S.add(end);
+ art=[]; on=true; tick(); let list=[]; try{ list=await Elf.run("art",{place:n}); }catch(e){ show("The museum is not answering",e.message); return; } if(!list.length){ show("Nothing on show from "+n,"This museum has no pictures for it. Try another country."); return; }
+ list.forEach((a,i)=>new THREE.TextureLoader().load(Elf.media(a.image),t=>{ t.colorSpace=THREE.SRGBColorSpace; const k=t.image.width/t.image.height,h=k>1.2?2.2/k:2,s=i%2?1:-1,m=new THREE.Mesh(new THREE.PlaneGeometry(h*k,h),new THREE.MeshBasicMaterial({map:t})); m.position.set(3.95*s,1.9,6-Math.floor(i/2)*4); m.rotation.y=-s*Math.PI/2; m.userData=a; S.add(m); art.push(m); document.body.dataset.hung=art.length; })); }
+function show(t,...p){ const k=$("card"); k.replaceChildren(Object.assign(document.createElement("h2"),{textContent:t}),...p.filter(Boolean).map(s=>Object.assign(document.createElement("p"),{textContent:s.replace(/<[^>]+>/g,"")}))); k.hidden=false; }
+function tick(){ if(!on||document.hidden) return; if(held.left) yaw+=.03; if(held.right) yaw-=.03; if(held.fwd){ C.position.x=Math.max(-3,Math.min(3,C.position.x-Math.sin(yaw)*.07)); C.position.z=Math.max(-10.5,Math.min(10.5,C.position.z-Math.cos(yaw)*.07)); } C.rotation.y=yaw; R.render(S,C); requestAnimationFrame(tick); }
+document.addEventListener("visibilitychange",tick);
+const keys={ArrowLeft:"left",ArrowRight:"right",ArrowUp:"fwd",a:"left",d:"right",w:"fwd"}; onkeydown=e=>{ if(keys[e.key]) held[keys[e.key]]=1; }; onkeyup=e=>{ if(keys[e.key]) held[keys[e.key]]=0; };
+for(const k of ["left","right","fwd"]){ $(k).onpointerdown=()=>held[k]=1; $(k).onpointerup=$(k).onpointerleave=()=>held[k]=0; }
+$("hall").onclick=async e=>{ const r=new THREE.Raycaster(); r.setFromCamera(new THREE.Vector2(e.clientX/innerWidth*2-1,1-e.clientY/innerHeight*2),C); const h=r.intersectObjects(art)[0]; if(!h){ $("card").hidden=true; return; } const a=h.object.userData; show(a.title,[a.culture,a.made].filter(Boolean).join(", "),a.about); await Elf.add("seen",{title:a.title,country:$("pick").value}); count(); };
+$("go").onclick=visit; $("back").onclick=()=>{ on=false; $("room").hidden=true; $("world").hidden=false; globe(); };
+</script></body></html>

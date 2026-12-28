@@ -8,12 +8,14 @@ from datetime import datetime, timedelta, timezone
 from urllib.parse import quote, urlencode
 
 from fastapi import FastAPI, Request, Response, UploadFile, File, Form
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, FileResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
 import services as svc
 from router import route, classify_input, check_path
+from kit import openpage
 from spritesapi import Sprites, ApiError
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -23,6 +25,7 @@ for d in ("shots", "audio", "uploads"):
 DB = os.path.join(DATA, "hub.db")
 KIT_DOC = open(os.path.join(HERE, "kit", "KIT.md")).read()
 KIT_PY = open(os.path.join(HERE, "kit", "kit.py")).read()
+OPEN_DOC = open(os.path.join(HERE, "kit", "OPEN.md")).read()
 SERVE_PY = open(os.path.join(HERE, "kit", "serve.py")).read()
 
 SECRET = os.environ.get("HUB_SESSION_SECRET", "dev").encode()
@@ -65,8 +68,13 @@ with db() as c:
     CREATE TABLE IF NOT EXISTS changes(id TEXT PRIMARY KEY, slug TEXT, owner TEXT, request TEXT, preview TEXT, version TEXT, status TEXT, created TEXT, decided TEXT, error TEXT);
     CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY, time TEXT, kind TEXT, owner TEXT, detail TEXT, seconds REAL);
     CREATE TABLE IF NOT EXISTS guests(key TEXT, day TEXT, checks INTEGER DEFAULT 0, apps INTEGER DEFAULT 0, PRIMARY KEY(key, day));
+    CREATE TABLE IF NOT EXISTS ai_use(slug TEXT, day TEXT, n INTEGER DEFAULT 0, PRIMARY KEY(slug, day));
+    CREATE TABLE IF NOT EXISTS reminders(id INTEGER PRIMARY KEY, slug TEXT, member TEXT, text TEXT, at TEXT, every TEXT, last TEXT);
     CREATE TABLE IF NOT EXISTS mail(message_id TEXT PRIMARY KEY, seen TEXT, job TEXT);
     """)
+    for t in ("apps", "changes"):
+        if "plan" not in [r[1] for r in c.execute(f"PRAGMA table_info({t})")]:
+            c.execute(f"ALTER TABLE {t} ADD COLUMN plan TEXT")
 
 
 def now():
@@ -509,16 +517,21 @@ def offer_page():
 FORBIDDEN = re.compile(r"^\s*(import|from)\s+(socket|subprocess|urllib|http|requests|os|sys|shutil|ctypes|multiprocessing|threading)\b|os\.system|\beval\(|\bexec\(|\bopen\(|__import__", re.M)
 
 
-def static_scan(code):
+def static_scan(files):
+    code = files.get("app_py") or ""
     bad = FORBIDDEN.findall(code)
     if bad:
         return "forbidden code: " + ", ".join(sorted({b[1] or "call" for b in bad}))
     if "from kit import" not in code or not re.search(r"^app\s*=\s*App\(", code, re.M):
         return "app.py must start with 'from kit import *' and define app = App(...)"
-    if re.search(r"\b(TODO|lorem|placeholder)\b", code, re.I):
+    if code.count("\n") > 600:
+        return "app.py is over 600 lines"
+    if files.get("page_html"):
+        return openpage.scan(files["page_html"])
+    if re.search(r"\bTODO\b|lorem ipsum", code):
         return "placeholder text found"
-    if code.count("\n") > 420:
-        return "app.py is over 400 lines"
+    if re.search(r"<(script|iframe|object|embed)\b", code, re.I):
+        return "app.py must not write its own scripts, use the ctx helpers"
     return None
 
 
@@ -576,7 +589,7 @@ def _app_checks(sprite, checks, base=""):
             errs.append(f"check {i+1}: GET {path} answered {st}: {text[:200]}")
         elif ch.get("expect_text") and ch["expect_text"].lower() not in text.lower():
             errs.append(f"check {i+1}: GET {path} does not show '{ch['expect_text']}'")
-        if re.search(r"\b(TODO|lorem ipsum)\b", text, re.I):
+        if re.search(r"\bTODO:|lorem ipsum", text):
             errs.append(f"check {i+1}: placeholder text on the page")
     return errs
 
@@ -584,29 +597,163 @@ def _app_checks(sprite, checks, base=""):
 def write_version(sprite, version, files):
     base = f"/home/sprite/app/versions/{version}"
     S.write_file(sprite, f"{base}/app.py", files["app_py"])
+    if files.get("page_html"):
+        S.write_file(sprite, f"{base}/page.html", files["page_html"])
     S.write_file(sprite, f"{base}/checks.json", json.dumps(files.get("checks") or []))
     S.write_file(sprite, f"{base}/about.json", json.dumps(files.get("about") or {}))
     S.write_file(sprite, "/home/sprite/app/current", version)
 
 
-def start_app_service(sprite, owner, needs_docs):
+def read_version(sprite, version):
+    """The files of one version, as the builder gave them. page.html is only there for open apps."""
+    base = f"/home/sprite/app/versions/{version}"
+    cat = lambda n: S.exec(sprite, f"cat {base}/{n} 2>/dev/null", timeout_ms=30000)["stdout"]
+    return {"app_py": cat("app.py"), "page_html": cat("page.html") or None, "checks": json.loads(cat("checks.json") or "[]"), "about": json.loads(cat("about.json") or "{}")}
+
+
+def refresh_kit(sprite):
+    """Brings an app made earlier up to the kit this hub was deployed with."""
+    kit, have = os.path.join(HERE, "kit"), S.exec(sprite, "ls /home/sprite/app/kit /home/sprite/app/kit/lib 2>/dev/null", timeout_ms=30000)["stdout"].split()
+    for sub_ in ("", "lib"):
+        for n in os.listdir(os.path.join(kit, sub_)):
+            f = os.path.join(kit, sub_, n)
+            if os.path.isfile(f) and not n.endswith((".md", ".pyc")) and (not sub_ or n not in have):
+                S.write_file(sprite, os.path.join("/home/sprite/app/kit", sub_, n), open(f, "rb").read())
+
+
+def set_reach(sprite, hosts):
+    """The host's own network rule. An app with no list reaches nothing."""
+    S.set_policy(sprite, [{"domain": h, "action": "allow"} for h in hosts or []] + S.DENY_ALL)
+
+
+def start_app_service(sprite, owner, needs_docs, web=None):
     env_ = {"APP_DIR": "/home/sprite/app", "PORT": "8080", "OWNER": MEMBERS.get(owner, {}).get("name", "Guest"), "CURRENCY": CURRENCY}
     if needs_docs and MEMBERS.get(owner, {}).get("docs"):
         env_["DOCS_URL"] = f"http://docs-{owner}--hm-records.sprite.internal"
+        web = []  # an app that can read documents never gets a way to send them out
+    if web:
+        env_["WEB_HOSTS"] = ",".join(web)
+    set_reach(sprite, web)
+    labels = ["hm-app", f"hm-owner-{owner}"] + ([f"hm-docs-{owner}"] if "DOCS_URL" in env_ else [])
+    S.set_labels(sprite, labels)  # the documents service answers only to the last label
     S.put_service(sprite, "http", 8080, shell="python3 /home/sprite/app/kit/serve.py", env=env_, description="Elf family app")
     S.restart_service(sprite, "http")  # the same settings alone do not reload the code
 
 
+def settle_plan(spec, owner, request_text, had_docs=False):
+    """Code, not the model, decides what a plan may reach."""
+    member = owner in MEMBERS
+    spec["engine"] = "records" if spec.get("engine") == "records" else "open"
+    spec["needs_docs"] = bool((spec.get("needs_docs") or had_docs) and member)
+    spec["web"] = [] if spec["needs_docs"] else openpage.allowed_hosts(spec.get("web"), request_text if member else "")
+    if spec["web"]:
+        spec["engine"] = "open"
+    spec["remind"] = bool(spec.get("remind") and member and MEMBERS[owner]["email"])
+    spec["ai"] = bool(spec.get("ai"))
+    if spec["ai"] or spec["remind"]:
+        spec["engine"] = "open"
+    return spec
+
+
+BROWSER_TEST = "cd /home/sprite/job && rm -f app/shot.jpg && python3 /home/sprite/check/apptest.py /home/sprite/job/app /home/sprite/appkit"
+
+
+def browser_test(tester, files, web, data_from=None):
+    """Opens the app in a real browser on a separate throwaway computer. Returns (errors, first screen as base64)."""
+    base = "/home/sprite/job/app"
+    S.write_file(tester, f"{base}/versions/v1/app.py", files["app_py"])
+    S.write_file(tester, f"{base}/versions/v1/page.html", files["page_html"])
+    S.write_file(tester, f"{base}/versions/v1/checks.json", json.dumps(files.get("checks") or []))
+    S.write_file(tester, f"{base}/current", "v1")
+    S.exec(tester, f"sudo rm -rf {base}/data; mkdir -p {base}/data 2>/dev/null; sudo chown -R sprite:sprite /home/sprite/job", timeout_ms=30000)
+    if data_from:
+        b = S.exec(data_from, COPY_OUT, timeout_ms=40000)["stdout"].strip()
+        if b:
+            S.write_file(tester, f"{base}/data/app.db", base64.b64decode(b))
+            S.exec(tester, f"sudo chown -R sprite:sprite {base}", timeout_ms=30000)
+    r = S.exec(tester, BROWSER_TEST, env={"WEB_HOSTS": ",".join(web or []), "CURRENCY": CURRENCY}, timeout_ms=280000)
+    line = (r["stdout"].strip().splitlines() or [""])[-1]
+    errs = json.loads(line)["errors"] if line.startswith("{") else ["the browser test did not finish: " + (r["stderr"] or r["stdout"])[-200:]]
+    shot = S.exec(tester, f"base64 -w0 {base}/shot.jpg 2>/dev/null", timeout_ms=30000)["stdout"].strip()
+    return errs, shot or None
+
+
+COPY_OUT = """python3 - <<'P'
+import base64, os, sqlite3
+a, b = "/home/sprite/app/data/app.db", "/tmp/copy.db"
+if os.path.exists(a) and os.path.getsize(a) < 4000000:
+    x, y = sqlite3.connect(a), sqlite3.connect(b)
+    x.backup(y); x.close(); y.close()
+    print(base64.b64encode(open(b, "rb").read()).decode()); os.remove(b)
+P"""
+
+
+def build(spec, target, version, owner, tid, step, previous=None, change=None):
+    """Writes one version onto the target Sprite and tests it, with up to two repairs. Returns (files, attempts, picture)."""
+    opened = spec["engine"] == "open"
+    body = {"spec": spec, "kit_doc": OPEN_DOC if opened else KIT_DOC}
+    if previous:
+        body.update({"previous": previous, "change": change})
+    step("writing the app")
+    st, files = svc.builder("/page" if opened else "/code", body, timeout=1200)
+    if st != 200:
+        raise RuntimeError(files.get("error") if st == 422 else "the builder could not write the app: " + json.dumps(files)[:200])
+    tester, shot, attempt = None, None, 0
+    try:
+        if opened:
+            tester = f"hm-x-check-app-{tid}"
+            tmpl = CHECK_TEMPLATES["sealed"][0]
+            S.fork(tmpl, S.latest_checkpoint(tmpl), tester)
+            if spec["web"]:
+                set_reach(tester, spec["web"])
+        while True:
+            err, image = static_scan(files), None
+            if err:
+                errs = [err]
+            elif opened:
+                step("starting it and trying it in a real browser" + (f" (repair {attempt})" if attempt else ""))
+                errs, image = browser_test(tester, files, spec["web"], target if previous else None)
+                shot = image or shot
+            else:
+                errs = []
+            if not errs:
+                about = files.get("about") or {}
+                files["about"] = {**spec, "title": about.get("title") or spec.get("title"), "description": about.get("description") or spec.get("description")}
+                write_version(target, version, files)
+                start_app_service(target, owner, spec["needs_docs"], spec["web"])
+                step("starting it and running the checks" + (f" (repair {attempt})" if attempt else ""))
+                time.sleep(2)
+                errs = run_app_checks(target, [] if opened else files.get("checks"))
+            if not errs:
+                return files, attempt + 1, shot
+            if attempt >= 2:
+                break
+            attempt += 1
+            step(f"a check failed, asking the builder to fix it ({attempt} of 2)")
+            fix = {"spec": spec, "kit_doc": body["kit_doc"], "files": files, "errors": "\n".join(errs)}
+            if image:
+                fix["image"] = image
+            st, fixed = svc.builder("/page-repair" if opened else "/repair", fix, timeout=1200)
+            if st != 200:
+                break
+            files = fixed
+        raise RuntimeError("the app failed its checks: " + errs[0])
+    finally:
+        if tester:
+            threading.Thread(target=lambda: _destroy(tester), daemon=True).start()
+
+
 def run_make(jid, owner, text, gkey=None):
     t0 = time.time()
-    keep_awake(15)
+    keep_awake(45)
     sprite = None
     try:
         with db() as c:
             existing = [f"{r['title']}: {r['description']}" for r in c.execute("SELECT title, description FROM apps WHERE owner=?", (owner,))]
         st, spec = svc.builder("/spec", {"request": text, "owner": MEMBERS.get(owner, {}).get("name", "a guest"), "existing": existing})
         if st != 200:
-            raise RuntimeError("the builder could not understand the request: " + json.dumps(spec)[:200])
+            raise RuntimeError(spec.get("error") if st == 422 else "the builder could not understand the request: " + json.dumps(spec)[:200])
+        settle_plan(spec, owner, text)
         slug = re.sub(r"[^a-z0-9-]", "", (spec.get("slug") or "app").lower())[:24].strip("-") or "app"
         with db() as c:
             if c.execute("SELECT 1 FROM apps WHERE slug=?", (f"{owner}-{slug}",)).fetchone():
@@ -614,48 +761,27 @@ def run_make(jid, owner, text, gkey=None):
         full = f"{owner}-{slug}" if owner in MEMBERS else f"guest-{slug}-{jid[:8]}"  # guests open apps by address, so it must not be guessable
         sprite = app_sprite_name(owner, slug) if owner in MEMBERS else f"hm-x-app-guest-{jid[:8]}-{slug}"[:60]
         job_update(jid, step=f"forking a sealed computer for '{spec.get('title')}'")
-        tmpl = APP_TEMPLATE.format(owner=owner if owner in MEMBERS else "guest")
+        tmpl = APP_TEMPLATE.format(owner=owner if owner in MEMBERS else "visitor")
         S.fork(tmpl, S.latest_checkpoint(tmpl) or "v1", sprite)
-        job_update(jid, step="writing the app")
-        st, files = svc.builder("/code", {"spec": spec, "kit_doc": KIT_DOC})
-        if st != 200:
-            raise RuntimeError("the builder could not write the app: " + json.dumps(files)[:200])
-        errs, attempt = [], 0
-        while True:
-            err = static_scan(files.get("app_py", ""))
-            if not err:
-                write_version(sprite, "v1", files)
-                start_app_service(sprite, owner, spec.get("needs_docs"))
-                job_update(jid, step="starting it and running the checks" + (f" (repair {attempt})" if attempt else ""))
-                time.sleep(2)
-                errs = run_app_checks(sprite, files.get("checks"))
-            else:
-                errs = [err]
-            if not errs or attempt >= 2:
-                break
-            attempt += 1
-            job_update(jid, step=f"a check failed, asking the builder to fix it ({attempt} of 2)")
-            st, files2 = svc.builder("/repair", {"spec": spec, "kit_doc": KIT_DOC, "files": files, "errors": "\n".join(errs)})
-            if st != 200:
-                break
-            files = files2
-        if errs:
-            raise RuntimeError("the app failed its checks: " + errs[0])
+        files, attempts, shot = build(spec, sprite, "v1", owner, jid, lambda t: job_update(jid, step=t))
         S.checkpoint(sprite, "v1", "first working version")
         expires = (datetime.now(TZ) + timedelta(hours=GUEST_APP_TTL_HOURS)).isoformat(timespec="seconds") if owner == "guest" else None
-        about = files.get("about") or {}
+        about = files["about"]
         with db() as c:
-            c.execute("INSERT INTO apps(slug,sprite,owner,title,description,needs_docs,current,versions,created,expires) VALUES(?,?,?,?,?,?,?,?,?,?)",
-                      (full, sprite, owner, about.get("title") or spec.get("title"), about.get("description") or spec.get("description"), 1 if spec.get("needs_docs") else 0, "v1", 1, now(), expires))
+            c.execute("INSERT INTO apps(slug,sprite,owner,title,description,needs_docs,current,versions,created,expires,plan) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                      (full, sprite, owner, about["title"], about["description"], int(spec["needs_docs"]), "v1", 1, now(), expires, json.dumps(spec)))
         try:
             svc.remember(owner, "app-" + full, f"app {spec.get('title')}: {spec.get('description')}", {"kind": "app", "owner": owner, "level": "clear", "when": now()[:10]})
         except Exception:
             pass
-        res = {"slug": full, "sprite": sprite, "title": about.get("title") or spec.get("title"), "attempts": attempt + 1, "seconds": round(time.time() - t0, 1)}
+        res = {"slug": full, "sprite": sprite, "title": about["title"], "attempts": attempts, "seconds": round(time.time() - t0, 1), "web": spec["web"], "ai": spec["ai"], "cannot": str(spec.get("cannot") or "")[:300]}
+        if shot:
+            open(os.path.join(DATA, "shots", jid + ".jpg"), "wb").write(base64.b64decode(shot))
+            res["shot"] = f"/shot/{jid}"
         job_update(jid, status="done", result=res, finished=now(), seconds=res["seconds"])
         event("make", owner, res, res["seconds"])
     except Exception as e:
-        no_model = "model" in str(e) and "error" in str(e)
+        no_model = "model error" in str(e)
         if gkey:  # a failed build does not use up the guest's one app
             with db() as c:
                 c.execute("UPDATE guests SET apps=MAX(apps-1,0) WHERE key=? AND day=?", (gkey, datetime.now(TZ).strftime("%Y-%m-%d")))
@@ -700,31 +826,177 @@ def app_root_redirect(slug: str):
     return RedirectResponse(f"/a/{slug}/", status_code=302)
 
 
+def find_app(slug, member, guest):
+    """The app at an address, if this person may open it. Samples are open to all, guest apps to whoever has the address."""
+    if slug.startswith("sample-") or guest:
+        with db() as c:
+            r = c.execute("SELECT * FROM apps WHERE slug=? AND owner=?", (slug, "sample" if slug.startswith("sample-") else "guest")).fetchone()
+        return dict(r) if r else None
+    return get_app(slug, member)
+
+
+# ---- apps with their own page. The page runs in a frame that has no cookies and one address: /x/<pass>/
+def app_pass(kind, ref, member):
+    """A pass for one app and one person. It changes daily and works for at most two days."""
+    day = int(time.time() // 86400) + 2
+    raw = base64.urlsafe_b64encode(f"{kind}|{ref}|{member}|{day}".encode()).decode().rstrip("=")
+    return f"{raw}.{sign('app|' + raw)}"
+
+
+def read_pass(token):
+    raw, _, mac = token.partition(".")
+    if not hmac.compare_digest(sign("app|" + raw), mac):
+        return None
+    kind, ref, member, day = base64.urlsafe_b64decode(raw + "=" * (-len(raw) % 4)).decode().split("|")
+    if int(day) * 86400 < time.time():
+        return None
+    guest = member == "guest"
+    if kind == "a":
+        a = find_app(ref, member, guest)
+        return (a, a["sprite"], json.loads(a.get("plan") or "{}"), ref, member) if a else None
+    with db() as c:
+        ch = c.execute("SELECT * FROM changes WHERE id=? AND status='ready'", (ref,)).fetchone()
+    a = get_app(ch["slug"], member) if ch else None
+    return (a, ch["preview"], json.loads(ch["plan"] or "{}"), None, member) if a else None
+
+
+def open_frame(request, kind, ref, member, title, back):
+    base = f"{PUBLIC_URL or str(request.base_url).rstrip('/')}/x/{app_pass(kind, ref, member)}/"
+    r = render("frame.html", request, src=base, title=title, back=back, sandbox=openpage.SANDBOX, allow=openpage.ALLOW)
+    # the frame may show this one app and nothing else, so the page inside cannot send itself elsewhere
+    r.headers["Content-Security-Policy"] = f"default-src 'none'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self'; frame-src {base}; base-uri 'none'; form-action 'none'; frame-ancestors 'self'"
+    r.headers["Referrer-Policy"] = "no-referrer"
+    return r
+
+
+def app_ai(a, body):
+    """The AI inside an app. The app never holds a key: the hub asks, and counts."""
+    d = json.loads(body or b"{}")
+    prompt = str(d.get("prompt") or "").strip()[:12000]
+    if not prompt:
+        return 400, {"error": "Nothing was asked."}
+    image = None
+    if d.get("image"):
+        m = re.fullmatch(r"data:image/jpeg;base64,([A-Za-z0-9+/=]{100,3000000})", d["image"])
+        if not m:
+            return 400, {"error": "That picture could not be read."}
+        image = m.group(1)
+    day, most = datetime.now(TZ).strftime("%Y-%m-%d"), 15 if a["owner"] == "guest" else 80
+    with db() as c:
+        c.execute("INSERT OR IGNORE INTO ai_use(slug,day) VALUES(?,?)", (a["slug"], day))
+        if not c.execute("UPDATE ai_use SET n=n+1 WHERE slug=? AND day=? AND n<?", (a["slug"], day, most)).rowcount:
+            return 429, {"error": f"This app has used its {most} AI answers for today. It works again tomorrow."}
+    st, out = svc.builder("/assist", {"title": a["title"], "prompt": prompt, "json": bool(d.get("json")), "image": image}, timeout=120)
+    return (200, out) if st == 200 else (502, {"error": "The AI did not answer. Try again in a minute."})
+
+
+def app_remind(a, member, method, body, saved):
+    """Reminders go by email to the member who owns the app, never to an address the app chooses."""
+    if method == "GET":
+        with db() as c:
+            return 200, [dict(r) for r in c.execute("SELECT id, text, at, every FROM reminders WHERE slug=? ORDER BY at", (a["slug"],))]
+    d = json.loads(body or b"{}")
+    if not saved:
+        return 200, {"id": 0, "ok": True}
+    with db() as c:
+        if d.get("remove"):
+            c.execute("DELETE FROM reminders WHERE id=? AND slug=?", (int(d["remove"]), a["slug"]))
+            return 200, {"ok": True}
+        try:
+            at = datetime.fromisoformat(str(d.get("at") or "").replace("Z", "+00:00"))
+            at = (at.astimezone(TZ) if at.tzinfo else at.replace(tzinfo=TZ)).isoformat(timespec="minutes")
+        except ValueError:
+            return 400, {"error": "Choose a day and time for the reminder."}
+        text, every = str(d.get("text") or "").strip()[:300], d.get("every") if d.get("every") in ("day", "week", "month") else ""
+        if not text:
+            return 400, {"error": "Say what the reminder is for."}
+        if c.execute("SELECT COUNT(*) FROM reminders WHERE slug=?", (a["slug"],)).fetchone()[0] >= 30:
+            return 400, {"error": "This app already has 30 reminders. Remove one first."}
+        rid = c.execute("INSERT INTO reminders(slug,member,text,at,every) VALUES(?,?,?,?,?)", (a["slug"], a["owner"], text, at, every)).lastrowid
+    return 200, {"id": rid, "at": at, "ok": True}
+
+
+def send_reminders():
+    sent, t = 0, datetime.now(TZ)
+    with db() as c:
+        due = [dict(r) for r in c.execute("SELECT r.*, a.title FROM reminders r JOIN apps a ON a.slug=r.slug") if datetime.fromisoformat(r["at"]) <= t]
+    for r in due[:40]:
+        nxt = datetime.fromisoformat(r["at"])
+        while r["every"] and nxt <= t:
+            nxt = nxt + timedelta(days=1 if r["every"] == "day" else 7) if r["every"] != "month" else (nxt.replace(day=1) + timedelta(days=32)).replace(day=min(nxt.day, 28))
+        with db() as c:  # moved on first, so a failure cannot send the same one twice
+            c.execute("UPDATE reminders SET at=?, last=? WHERE id=?", (nxt.isoformat(timespec="minutes"), now(), r["id"])) if r["every"] else c.execute("DELETE FROM reminders WHERE id=?", (r["id"],))
+        to = MEMBERS.get(r["member"], {}).get("email")
+        if to:
+            svc.mail_send(to, f"{r['title']}: {re.sub(chr(10), ' ', r['text'])[:80]}", f"{r['text']}\n\nFrom your app {r['title']}: {PUBLIC_URL}/a/{r['slug']}/\n\nElf, the family's computer.")
+            sent += 1
+    return sent
+
+
+def open_app_call(token, method, path, query, body, ctype):
+    who_ = None
+    try:
+        who_ = read_pass(token)
+    except Exception:
+        pass
+    if not who_:
+        return 403, b'{"error":"This page has expired. Go back and open the app again."}', "application/json"
+    a, sprite, plan, live, member = who_
+    if method == "POST" and a["owner"] == "sample":
+        return 403, b'{"error":"This is a sample, so nothing is saved. Ask Elf to make one for you."}', "application/json"
+    if path in ("api/ai", "api/remind"):
+        if not plan.get(path[4:]):
+            st, out = 403, {"error": "This app was not made with that. Ask Elf to add it."}
+        else:
+            try:
+                st, out = app_ai(a, body) if path == "api/ai" else app_remind(a, member, method, body, bool(live))
+            except (ValueError, TypeError):
+                st, out = 400, {"error": "That did not work."}
+        return st, json.dumps(out).encode(), "application/json"
+    st, data, kind = svc.fetch(method, svc.app_url(sprite) + "/" + quote(path) + (("?" + query) if query else ""), body if method == "POST" else None, {"content-type": ctype}, timeout=60)
+    if st == 0:
+        return 503, b'{"error":"The app is waking up. Try again in a few seconds."}', "application/json"
+    return st, data, kind
+
+
+@app.api_route("/x/{token}/{path:path}", methods=["GET", "POST"])
+async def open_app(request: Request, token: str, path: str):
+    if not path and request.headers.get("sec-fetch-dest", "iframe") != "iframe":
+        return RedirectResponse("/try", status_code=302)  # only ever shown inside the frame
+    body = b""
+    async for part in request.stream():
+        body += part
+        if len(body) > 13 * 1024 * 1024:
+            return JSONResponse({"error": "Files can be up to 12 MB."}, status_code=413, headers={"Access-Control-Allow-Origin": "*"})
+    st, data, kind = await run_in_threadpool(open_app_call, token, request.method, path, request.url.query, body, request.headers.get("content-type", "text/plain"))
+    prefix = f"{PUBLIC_URL or str(request.base_url).rstrip('/')}/x/{token}/"
+    # no cookies are ever read here, so letting the cookie-less frame read the answer gives nothing away
+    return Response(content=data, status_code=st, headers={"content-type": kind, "Content-Security-Policy": openpage.csp(prefix), "Access-Control-Allow-Origin": "*", "Referrer-Policy": "no-referrer",
+                                                          "X-Content-Type-Options": "nosniff", "Cache-Control": "private, max-age=86400" if path.startswith(("lib/", "files/")) and st == 200 else "no-store"})
+
+
 @app.api_route("/a/{slug}/{path:path}", methods=["GET", "POST"])
 async def app_proxy(request: Request, slug: str, path: str):
     member, guest = who(request)
-    sample = slug.startswith("sample-")
-    a = get_app(slug, member) if not guest and not sample else None
-    if sample:
-        with db() as c:
-            r = c.execute("SELECT * FROM apps WHERE slug=? AND owner='sample'", (slug,)).fetchone()
-        a = dict(r) if r else None
-        if a and request.method != "GET":
-            return RedirectResponse(f"/a/{slug}/?msg=" + quote("This is a sample, so nothing is saved. Ask Elf to make one for you."), status_code=303)
-    elif not a and guest:
-        with db() as c:
-            r = c.execute("SELECT * FROM apps WHERE slug=? AND owner='guest'", (slug,)).fetchone()
-        a = dict(r) if r else None
+    a = find_app(slug, member, guest)
+    if a and a["owner"] == "sample" and request.method != "GET":
+        return RedirectResponse(f"/a/{slug}/?msg=" + quote("This is a sample, so nothing is saved. Ask Elf to make one for you."), status_code=303)
     if not a:
         return render("message.html", request, title="Not your app", text="Only the member who asked for this app, and the family admin, can open it.")
+    return await proxy_page(request, a["sprite"], path, f"/a/{slug}", ("a", slug, member, a["title"], "/try"))
+
+
+async def proxy_page(request, sprite, path, base, frame):
     body = await request.body()
-    url = svc.app_url(a["sprite"]) + "/" + path + (("?" + request.url.query) if request.url.query else "")
-    headers = {"x-elf-base": f"/a/{slug}", "content-type": request.headers.get("content-type", "application/x-www-form-urlencoded")}
-    st, data = svc.http(request.method, url, body if request.method == "POST" else None, headers, timeout=60, raw=True)
+    url = svc.app_url(sprite) + "/" + path + (("?" + request.url.query) if request.url.query else "")
+    headers = {"x-elf-base": base, "content-type": request.headers.get("content-type", "application/x-www-form-urlencoded")}
+    st, data = await run_in_threadpool(svc.http, request.method, url, body if request.method == "POST" else None, headers, 60, True)
     if st == 0:
         return render("message.html", request, title="The app is waking up", text="Its computer was asleep. Try again in a few seconds.")
     if st in (302, 303):
-        return RedirectResponse(app_next(data, f"/a/{slug}/"), status_code=303)
+        return RedirectResponse(app_next(data, base + "/"), status_code=303)
+    if openpage.MARK in data[:200]:
+        return open_frame(request, *frame)
     ctype = "application/json" if path.startswith("elf/") else "text/html; charset=utf-8"
     return Response(content=data, status_code=st, media_type=ctype, headers=APP_HEADERS)
 
@@ -782,45 +1054,43 @@ async def change(request: Request, slug: str, text: str = Form("")):
 
 
 def run_change(cid, a, text):
-    keep_awake(15)
-    sprite, slug = a["sprite"], a["slug"]
+    keep_awake(45)
+    sprite, slug, owner = a["sprite"], a["slug"], a["owner"]
     n = int(a["versions"]) + 1
-    preview = f"{sprite}-pv{n}"[:60]
+    preview = f"{sprite[:52]}-pv{n}"
     try:
-        S.checkpoint(sprite, f"pre-v{n}", "before change " + cid)
-        S.fork(sprite, f"pre-v{n}", preview)
-        cur = S.exec(sprite, f"cat /home/sprite/app/versions/{a['current']}/app.py", timeout_ms=30000)["stdout"]
-        spec = json.loads(S.exec(sprite, f"cat /home/sprite/app/versions/{a['current']}/about.json", timeout_ms=30000)["stdout"] or "{}")
-        st, files = svc.builder("/code", {"spec": spec, "kit_doc": KIT_DOC, "previous_code": cur, "change": text})
+        S.checkpoint(sprite, f"pre-v{n}-{cid[:4]}", "before change " + cid)
+        S.fork(sprite, f"pre-v{n}-{cid[:4]}", preview)
+        refresh_kit(preview)
+        prev = read_version(sprite, a["current"])
+        plan = {**prev["about"], "engine": "open" if prev["page_html"] else "records"}
+        st, spec = svc.builder("/spec", {"request": text, "owner": MEMBERS.get(owner, {}).get("name", "a guest"), "current": plan})
         if st != 200:
-            raise RuntimeError("the builder could not write the change: " + json.dumps(files)[:200])
-        errs, attempt = [], 0
-        while True:
-            err = static_scan(files.get("app_py", ""))
-            if not err:
-                write_version(preview, f"v{n}", files)
-                start_app_service(preview, a["owner"], a["needs_docs"])
-                time.sleep(2)
-                errs = run_app_checks(preview, files.get("checks"))
-            else:
-                errs = [err]
-            if not errs or attempt >= 2:
-                break
-            attempt += 1
-            st, files2 = svc.builder("/repair", {"spec": spec, "kit_doc": KIT_DOC, "files": files, "errors": "\n".join(errs)})
-            if st != 200:
-                break
-            files = files2
-        if errs:
-            raise RuntimeError(errs[0])
+            raise RuntimeError(spec.get("error") if st == 422 else "the builder could not understand the change")
+        if prev["page_html"]:
+            spec["engine"] = "open"  # there is no way back to the ready-made design
+        settle_plan(spec, owner, text, had_docs=bool(a["needs_docs"]))
+        if owner in MEMBERS and not spec["needs_docs"]:  # sites the member named earlier stay
+            spec["web"] = list(dict.fromkeys(spec["web"] + (plan.get("web") or [])))[:16]
+        spec["title"] = a["title"]
+        files, _, _ = build(spec, preview, f"v{n}", owner, cid, lambda t: None, previous=prev, change=text)
         S.write_file(preview, "/home/sprite/app/pending.json", json.dumps(files))
         with db() as c:
-            c.execute("UPDATE changes SET status='ready', preview=?, version=? WHERE id=?", (preview, f"v{n}", cid))
-        event("change_ready", a["owner"], {"slug": slug, "version": f"v{n}"})
+            c.execute("UPDATE changes SET status='ready', preview=?, version=?, plan=? WHERE id=?", (preview, f"v{n}", json.dumps(spec), cid))
+        event("change_ready", owner, {"slug": slug, "version": f"v{n}"})
     except Exception as e:
         with db() as c:
             c.execute("UPDATE changes SET status='failed', error=? WHERE id=?", (str(e)[:500], cid))
         threading.Thread(target=lambda: _destroy(preview), daemon=True).start()
+
+
+def use_version(a, version):
+    """Points the live app at a version already on its disk, with the reach that version was tested with."""
+    about = read_version(a["sprite"], version)["about"]
+    S.write_file(a["sprite"], "/home/sprite/app/current", version)
+    start_app_service(a["sprite"], a["owner"], a["needs_docs"], about.get("web"))
+    with db() as c:
+        c.execute("UPDATE apps SET current=?, plan=? WHERE slug=?", (version, json.dumps(about), a["slug"]))
 
 
 @app.get("/apps/{slug}/change/{cid}", response_class=HTMLResponse)
@@ -847,14 +1117,10 @@ async def preview_proxy(request: Request, cid: str, path: str):
     member, _ = who(request)
     with db() as c:
         ch = c.execute("SELECT * FROM changes WHERE id=?", (cid,)).fetchone()
-    if not ch or not ch["preview"] or not get_app(ch["slug"], member):
+    a = get_app(ch["slug"], member) if ch and ch["preview"] else None
+    if not a:
         return render("message.html", request, title="Not found", text="")
-    body = await request.body()
-    url = svc.app_url(ch["preview"]) + "/" + path + (("?" + request.url.query) if request.url.query else "")
-    st, data = svc.http(request.method, url, body if request.method == "POST" else None, {"x-elf-base": f"/pv/{cid}", "content-type": request.headers.get("content-type", "application/x-www-form-urlencoded")}, timeout=60, raw=True)
-    if st in (302, 303):
-        return RedirectResponse(app_next(data, f"/pv/{cid}/"), status_code=303)
-    return Response(content=data, status_code=st or 502, media_type="text/html; charset=utf-8", headers=APP_HEADERS)
+    return await proxy_page(request, ch["preview"], path, f"/pv/{cid}", ("p", cid, member, a["title"] + ", new version", f"/apps/{a['slug']}/change/{cid}"))
 
 
 @app.post("/apps/{slug}/change/{cid}/decide")
@@ -868,17 +1134,18 @@ def decide(request: Request, slug: str, cid: str, keep: str = Form("no")):
     if keep == "yes":
         try:
             files = json.loads(S.exec(ch["preview"], "cat /home/sprite/app/pending.json", timeout_ms=30000)["stdout"])
+            refresh_kit(a["sprite"])
             write_version(a["sprite"], ch["version"], files)
-            S.restart_service(a["sprite"], "http")
+            plan = json.loads(ch["plan"] or "{}")
+            start_app_service(a["sprite"], a["owner"], plan.get("needs_docs", a["needs_docs"]), plan.get("web"))
             time.sleep(2)
-            errs = run_app_checks(a["sprite"], files.get("checks"))
+            errs = run_app_checks(a["sprite"], [] if files.get("page_html") else files.get("checks"))
             if errs:
-                S.write_file(a["sprite"], "/home/sprite/app/current", a["current"])
-                S.restart_service(a["sprite"], "http")
+                use_version(a, a["current"])
                 raise RuntimeError(errs[0])
             S.checkpoint(a["sprite"], ch["version"], "kept change " + cid)
             with db() as c:
-                c.execute("UPDATE apps SET current=?, versions=versions+1, last_change=? WHERE slug=?", (ch["version"], now(), slug))
+                c.execute("UPDATE apps SET current=?, versions=versions+1, last_change=?, plan=?, needs_docs=? WHERE slug=?", (ch["version"], now(), ch["plan"], int(bool(plan.get("needs_docs", a["needs_docs"]))), slug))
                 c.execute("UPDATE changes SET status='kept', decided=? WHERE id=?", (now(), cid))
             event("change_kept", member, {"slug": slug, "version": ch["version"]})
         except Exception as e:
@@ -903,18 +1170,14 @@ def undo(request: Request, slug: str, how: str = Form("last")):
             vs = sorted(json.loads(S.exec(a["sprite"], "ls /home/sprite/app/versions | python3 -c 'import sys,json; print(json.dumps(sys.stdin.read().split()))'", timeout_ms=30000)["stdout"]), key=lambda v: int(v[1:]))
             i = vs.index(a["current"]) if a["current"] in vs else len(vs) - 1
             if i > 0:
-                S.write_file(a["sprite"], "/home/sprite/app/current", vs[i - 1])
-                S.restart_service(a["sprite"], "http")
-                with db() as c:
-                    c.execute("UPDATE apps SET current=? WHERE slug=?", (vs[i - 1], slug))
+                use_version(a, vs[i - 1])
                 event("undo", member, {"slug": slug, "to": vs[i - 1]})
         else:
             night = S.latest_checkpoint(a["sprite"], prefix="night-")
             if night:
                 S.restore(a["sprite"], night)
                 cur = S.exec(a["sprite"], "cat /home/sprite/app/current", timeout_ms=30000)["stdout"].strip() or "v1"
-                with db() as c:
-                    c.execute("UPDATE apps SET current=? WHERE slug=?", (cur, slug))
+                use_version(a, cur)
                 event("restore", member, {"slug": slug, "checkpoint": night})
     except Exception as e:
         event("undo_failed", member, {"slug": slug, "error": str(e)[:200]})
@@ -934,13 +1197,12 @@ def handon(request: Request, slug: str, to: str = Form("guest")):
         # copies start from the receiver's template so labels are the receiver's, then get the code only
         tmpl = APP_TEMPLATE.format(owner=to)
         S.fork(tmpl, S.latest_checkpoint(tmpl) or "v1", sprite)
-        files = {"app_py": S.exec(a["sprite"], f"cat /home/sprite/app/versions/{a['current']}/app.py", timeout_ms=30000)["stdout"],
-                 "checks": json.loads(S.exec(a["sprite"], f"cat /home/sprite/app/versions/{a['current']}/checks.json", timeout_ms=30000)["stdout"] or "[]"),
-                 "about": json.loads(S.exec(a["sprite"], f"cat /home/sprite/app/versions/{a['current']}/about.json", timeout_ms=30000)["stdout"] or "{}")}
+        files = read_version(a["sprite"], a["current"])
+        plan = {**files["about"], "remind": bool(files["about"].get("remind") and MEMBERS[to]["email"])}
         write_version(sprite, "v1", files)
-        start_app_service(sprite, to, a["needs_docs"])
+        start_app_service(sprite, to, a["needs_docs"], plan.get("web"))
         with db() as c:
-            c.execute("INSERT OR REPLACE INTO apps(slug,sprite,owner,title,description,needs_docs,current,versions,created) VALUES(?,?,?,?,?,?,?,?,?)", (new_slug, sprite, to, a["title"], a["description"], a["needs_docs"], "v1", 1, now()))
+            c.execute("INSERT OR REPLACE INTO apps(slug,sprite,owner,title,description,needs_docs,current,versions,created,plan) VALUES(?,?,?,?,?,?,?,?,?,?)", (new_slug, sprite, to, a["title"], a["description"], a["needs_docs"], "v1", 1, now(), json.dumps(plan)))
         event("handon", member, {"from": slug, "to": to})
     except Exception as e:
         event("handon_failed", member, {"error": str(e)[:200]})
@@ -984,6 +1246,10 @@ def job_mail(request: Request):
     if not local_only(request):
         return JSONResponse({"error": "not available"}, status_code=403)
     done = []
+    try:
+        reminded = send_reminders()
+    except Exception as e:
+        reminded = str(e)[:100]
     family = {m["email"]: k for k, m in MEMBERS.items() if m["email"]}
     for msg in svc.mail_list(20):
         mid = msg.get("message_id") or msg.get("id")
@@ -1022,7 +1288,7 @@ def job_mail(request: Request):
         spoken = (j.get("result") or {}).get("spoken") or "Elf could not check this."
         svc.mail_send(addr, "Re: " + (full.get("subject") or "your message"), f"{spoken}\n\nDetails: {PUBLIC_URL}/check/{jid}\n\nElf, the family's computer.", reply_to_id=mid)
         done.append(jid)
-    return JSONResponse({"processed": done})
+    return JSONResponse({"processed": done, "reminders": reminded})
 
 
 @app.post("/jobs/nightly")

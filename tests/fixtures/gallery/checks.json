@@ -1,0 +1,1 @@
+[{"do":"see","text":"World gallery"},{"do":"choose","id":"pick","value":"Japan"},{"do":"click","id":"go"},{"do":"see","text":"Japan"},{"do":"key","key":"ArrowUp","times":3},{"do":"click","id":"back"},{"do":"reload"},{"do":"see","text":"Visit"}]

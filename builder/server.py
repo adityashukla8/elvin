@@ -2,16 +2,19 @@
 """Elf builder. The only Sprite allowed to call the model. It holds no family data.
 
 Internal HTTP service "build" on port 8090, reached by the hub through a service grant.
-POST /spec      {request, owner, existing:[...]}         -> app spec JSON
-POST /code      {spec, kit_doc, previous_code?, change?} -> {files: {app.py, checks.json, about.json}}
-POST /repair    {spec, kit_doc, files, errors}           -> {files}
+POST /spec        {request, owner, existing, current?}          -> plan, with engine "records" or "open"
+POST /code        {spec, kit_doc, previous?, change?}           -> {app_py, checks, about}          records apps
+POST /repair      {spec, kit_doc, files, errors}                -> the same
+POST /page        {spec, kit_doc, previous?, change?}           -> {app_py, page_html, checks}      open apps
+POST /page-repair {spec, kit_doc, files, errors, image?}        -> the same
+POST /assist      {title, prompt, json?, image?}                -> {text} or {data}                 AI inside an app
 POST /narrate   {facts}                                  -> {text}
 POST /fields    {transcript, fields:[{name,label,type}]} -> {values}
 POST /offer     {text}                                   -> {pay, years_paying, get, years_total, promised_rate}
 GET  /health
 Standard library only. Model calls go to the Claude connector gateway, found with sprite-env.
 """
-import json, os, re, subprocess, sys, time
+import json, os, re, subprocess, sys, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.request import Request, urlopen
 from urllib.error import HTTPError
@@ -33,23 +36,45 @@ def gateways():
     return sorted(found, key=lambda x: x[0] != "anthropic")
 
 
-def ask(system, user, max_tokens=4000, json_only=False):
-    body = {"model": MODEL, "max_tokens": max_tokens, "system": system, "messages": [{"role": "user", "content": user}]}
+def ask(system, user, max_tokens=4000, json_only=False, effort="medium", image=None):
+    """One streamed request. Thinking counts towards max_tokens on this model, so the limits leave room for it."""
+    content = [{"type": "text", "text": user}]
+    if image:
+        content.insert(0, {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": image}})
+    body = {"model": MODEL, "max_tokens": max_tokens, "stream": True, "output_config": {"effort": effort}, "system": system, "messages": [{"role": "user", "content": content}]}
     error = "model error: no connector is reachable"
     for provider, gw in gateways():
         req = Request(gw + "/v1/messages", data=json.dumps(body).encode(), method="POST",
                       headers={"content-type": "application/json", "anthropic-version": "2023-06-01"})
+        text, stop = [], None
         try:
             with urlopen(req, timeout=180) as r:
-                d = json.loads(r.read())
+                for line in r:
+                    if not line.startswith(b"data:"):
+                        continue
+                    ev = json.loads(line[5:])
+                    if ev.get("type") == "content_block_delta" and ev["delta"].get("type") == "text_delta":
+                        text.append(ev["delta"]["text"])
+                    elif ev.get("type") == "message_delta":
+                        stop = ev["delta"].get("stop_reason") or stop
+                    elif ev.get("type") == "error":
+                        raise RuntimeError("model error from %s: %s" % (provider, json.dumps(ev.get("error"))[:300]))
         except HTTPError as e:
             error = "model error %s from %s: %s" % (e.code, provider, e.read().decode()[:300])
             if e.code in (401, 402, 403, 503) or "credit balance" in error:
                 continue  # this connector cannot pay or is not allowed, so try the next one
             raise RuntimeError(error)
-        text = "".join(b.get("text", "") for b in d.get("content", []) if b.get("type") == "text")
+        if stop == "refusal":
+            raise Declined("Elf cannot make this one.")
+        if stop != "end_turn":
+            raise RuntimeError("the answer was cut off" + (" because it was too long" if stop == "max_tokens" else ""))
+        text = "".join(text)
         return parse_json(text) if json_only else text
     raise RuntimeError(error)
+
+
+class Declined(RuntimeError):
+    pass
 
 
 def parse_json(text):
@@ -63,25 +88,135 @@ def parse_json(text):
     return json.loads(text)
 
 
-SPEC_SYSTEM = """You design tiny private web apps for one family member who is not technical. Reply with JSON only.
-Schema: {"title": str (3-5 words), "slug": str (lowercase, a-z0-9-, max 24 chars), "description": str (one plain sentence, under 70 characters),
+SECTION = re.compile(r"^<<<(file|edit) ([a-z]+\.(?:py|html|json))[ \t]*\n(.*?)^>>>end[ \t]*$", re.S | re.M)
+EDIT = re.compile(r"^@@find[ \t]*\n(.*?)\n@@replace[ \t]*\n(.*?)\n?@@done[ \t]*$", re.S | re.M)
+KEYS = {"app.py": "app_py", "page.html": "page_html", "checks.json": "checks"}
+
+
+class BadEdit(ValueError):
+    pass
+
+
+def read_files(text, before=None):
+    """Turns the model's answer into files. An edit must match the old file in exactly one place."""
+    out = {k: (before or {}).get(k) for k in KEYS.values()}
+    if isinstance(out["checks"], list):
+        out["checks"] = json.dumps(out["checks"], indent=1, ensure_ascii=False)
+    found = SECTION.findall(text)
+    if not found:
+        raise BadEdit("no files in the answer")
+    for how, name, body in found:
+        key = KEYS.get(name)
+        if not key:
+            continue
+        if how == "file":
+            out[key] = body
+            continue
+        edits = EDIT.findall(body)
+        if not edits or not out[key]:
+            raise BadEdit(f"an edit to {name} could not be read")
+        for old, new in edits:
+            if out[key].count(old) != 1:
+                raise BadEdit(f"an edit to {name} matches {out[key].count(old)} places")
+            out[key] = out[key].replace(old, new)
+    if not out["app_py"] or not out["page_html"]:
+        raise BadEdit("app.py or page.html is missing")
+    try:
+        out["checks"] = json.loads(out["checks"] or "[]")
+    except ValueError:
+        raise BadEdit("checks.json is not valid JSON")
+    if not isinstance(out["checks"], list) or not all(isinstance(c, dict) for c in out["checks"]):
+        raise BadEdit("checks.json is not a list of steps")
+    return out
+
+
+def show_files(f):
+    out = []
+    for name, key in KEYS.items():
+        if f.get(key):
+            text = f[key] if isinstance(f[key], str) else json.dumps(f[key], indent=1, ensure_ascii=False)
+            out.append(f"<<<file {name}\n{text.rstrip(chr(10))}\n>>>end")
+    return "\n".join(out)
+
+
+def open_files(prompt, before=None, image=None):
+    text = ask(OPEN_SYSTEM, prompt + (EDITS if before else "\nWrite the three files now."), 64000, image=image)
+    try:
+        return read_files(text, before)
+    except BadEdit as e:
+        text = ask(OPEN_SYSTEM, prompt + f"\nA first answer could not be used: {e}. Send all three files complete, with <<<file sections and no edits.", 64000, image=image)
+        return read_files(text, before)
+
+
+SPEC_SYSTEM = """You plan small private apps for one family. The request can be for anything: a list, a game, a 3D place to walk in, a map, a calculator, a quiz, a story maker, a dashboard of live data. Plan the thing they asked for, not a simpler tracker with the same subject. Speech may have been misheard, so read for what they mean.
+Reply with JSON only.
+{"title": str (2-5 words), "slug": str (lowercase, a-z0-9-, max 24 chars), "description": str (one plain sentence, under 70 characters),
+ "engine": "records" | "open",
+ "plan": str (what the member sees and can do, screen by screen, 60-200 words. For "open" name the main interaction, the look, and where any real data comes from),
+ "tables": [{"name": str, "fields": [{"name": str, "type": "text"|"number"|"money"|"date"|"bool"|"choice"|"note", "label": str, "choices": [str]?}]}] (may be empty),
+ "web": [str] (host names the app must read, from the list below or a site the member wrote in the request, [] if none),
+ "ai": bool (true only if a feature needs language understanding, writing or looking at a photo while the app is in use),
+ "remind": bool (true only if the app should email the member at set times),
+ "needs_docs": bool (true only if the app must read the member's own documents folder. Such an app gets no internet, so web must be []),
+ "cannot": str (one plain sentence naming any part of the request that is not possible, else ""),
  "icon": "list"|"bill"|"pill"|"shield"|"phone"|"home"|"cart"|"heart"|"calendar"|"book"|"car"|"plant"|"money"|"food"|"people"|"star",
- "look": "pine"|"sky"|"clay"|"gold"|"rose"|"slate" (the colour that suits the subject),
- "main_number": str (the one figure the member opens the app to see),
- "needs_docs": bool (true only if the app must read the member's own documents folder),
- "tables": [{"name": str, "fields": [{"name": str, "type": "text"|"number"|"money"|"date"|"bool"|"choice", "label": str, "choices": [str]?}]}],
- "pages": [{"path": "/", "shows": str}], "summary_fields": [str] (2-4 short labels of totals the app should expose),
- "questions": [str] (0-2 short questions to ask the member only if truly needed; otherwise [])}
-Keep it to one or two tables and one page. Prefer sensible defaults over questions."""
+ "look": "pine"|"sky"|"clay"|"gold"|"rose"|"slate" (records only),
+ "main_number": str (records only: the figure the member opens the app to see),
+ "summary_fields": [str] (0-4 short labels of totals)}
+
+engine "records" is a ready-made design for keeping rows: a list with due dates and ticks, one form, totals, simple bars. Choose it only when that is the whole request. Choose "open" for everything else, and whenever unsure. An open app writes its own page and can use canvas, 3D, sound, maps, camera photos, drag and drop, animation, timers, live data, AI and storage.
+
+Public sources that need no key: api.open-meteo.com (weather), geocoding-api.open-meteo.com (place names to coordinates), air-quality-api.open-meteo.com, en.wikipedia.org (articles, summaries with pictures, other languages by subdomain), commons.wikimedia.org (pictures), query.wikidata.org (facts by SPARQL: museums, artworks with pictures, people, places), restcountries.com, api.frankfurter.dev (exchange rates), date.nager.at (public holidays, not India), openlibrary.org (books, covers), www.themealdb.com (recipes), world.openfoodfacts.org (food by barcode), nominatim.openstreetmap.org (address search), tile.openstreetmap.org (map pictures), router.project-osrm.org (driving routes), musicbrainz.org, itunes.apple.com (songs, podcasts, 30 second previews), openaccess-api.clevelandart.org (artworks with pictures), images-api.nasa.gov, api.dictionaryapi.dev (English words), earthquake.usgs.gov, opentdb.com (quiz questions), api.tvmaze.com, api.mfapi.in (Indian mutual fund prices), feeds.bbci.co.uk (news), api.coingecko.com (crypto prices).
+Not possible: signing in to other services, payments, sending messages to other people, controlling devices, running while closed (except reminders), sharing one app between several members. Plan the best version without that part and say so in "cannot"."""
 
 CODE_SYSTEM = """You write the file app.py for a tiny private web app, using ONLY the Elf app kit described below and the Python standard library.
 Rules: no imports except `from kit import *` and standard library modules (datetime, json, re, math, collections, statistics).
-No network calls. No subprocess. No eval. Under 350 lines. No placeholder text like TODO or lorem.
+No network calls. No subprocess. No eval. Under 350 lines. No unfinished parts or filler text.
 Everything the member sees must be plain language. The kit owns the design: never write CSS, HTML tags or inline styles yourself, compose the page from ctx helpers.
 Design for one person on a phone: open with the one figure they came for, then what needs doing next, then history or charts. Money is shown with the currency from ctx.currency.
 Reply with JSON only: {"app_py": str, "checks": [ {"method":"GET"|"POST", "path": str, "data": {str:str}?, "expect_text": str} ], "about": {"title": str, "description": str, "summary_fields": [str]}}
 checks must include: GET / expecting the title; one POST to /t/<table name>/add (the kit's own address, no other path saves a row) with every field the page needs to show that row, and then a GET / expecting that row's name. Never expect a date or an amount in a check, the kit reformats them. Never put an entry in the app yourself, it must open empty.
 """
+
+OPEN_SYSTEM = """You are a senior product designer and front-end engineer. You build one complete small app for a family, from a plan, following the documentation you are given. It must feel made for this one request: the real thing working on the first screen, not a mock-up, a landing page or a list of features.
+
+Function
+- Build everything in the plan. The main interaction must truly work with touch, mouse and keyboard. A 3D or game app needs on-screen controls on a phone as well as keys on a computer, and says in a few words how to move.
+- Real content. Use live data from the allowed sites where the plan names them, or content you are sure of. Never invent facts, prices, people or entries, and never show made-up rows as if the member had entered them. An app that keeps the member's things starts empty with a clear first step.
+- Handle waiting, nothing found, a site that does not answer, and mistakes, each with a plain sentence and a way forward.
+- Escape anything that came from the member, a site or AI before it goes into HTML. Prefer textContent.
+- Keep it fast on a phone: cap devicePixelRatio at 2, stop animation when the page is hidden, dispose of 3D objects when a scene is left.
+
+Design
+- Choose one visual idea that comes from the subject and carry it through colour, type, shapes and motion. A quiz for children, a gallery and a budget must not look alike.
+- Fill the screen with the thing itself. Strong size contrast, few words, generous space, real hierarchy, controls at least 44px, text at least 16px, contrast 4.5:1, visible keyboard focus.
+- Works at 390px wide and at 1280px wide, using the extra room on a computer instead of stretching a phone layout. No sideways scrolling. Use 100dvh, not 100vh.
+- Short motion with a purpose, on transform and opacity, and none when prefers-reduced-motion is set.
+- Avoid: purple gradients, a grid of identical cards, emoji as icons (draw small SVGs), labels in tracked capitals, filler text, decoration that means nothing. Sentence case, plain words, no exclamation marks.
+
+Answer with files only, in this exact form, no other text and no code fences:
+<<<file app.py
+...
+>>>end
+<<<file page.html
+...
+>>>end
+<<<file checks.json
+[...]
+>>>end"""
+
+EDITS = """
+Send only what changes. For a small change to a file use an edit section, where each find is copied exactly from the current file, is unique in it, and is as short as that allows:
+<<<edit page.html
+@@find
+old lines
+@@replace
+new lines
+@@done
+>>>end
+Use <<<file name for a file that changes in most places. Leave out files that stay the same."""
+
+ASSIST_SYSTEM = """You are the AI feature inside a small private app that a family made for itself. The app sends you one instruction, sometimes with a photo. Do what it asks and return only the result, ready to show in the app: no preamble, no mention of being an AI model, plain text without markdown unless it asks for something else. Suit a family that may include children. If a question is about health, money or law, give general information and say who to ask. If a photo or text does not show what is asked, say so in one sentence."""
 
 NARRATE_SYSTEM = """You put a safety verdict into two short spoken sentences for a family member who is not technical.
 Use only the facts given. Do not add facts. Do not soften a danger. Say the single most important reason first. No lists, no headings, no emoji. Plain words."""
@@ -104,6 +239,46 @@ class H(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def _write(self, body):
+        """Writing or repairing an app, in either engine."""
+        base = f"DOCUMENTATION:\n{body['kit_doc']}\n\nAPP PLAN:\n{json.dumps(body['spec'], ensure_ascii=False)}\n"
+        files, prev, opened = body.get("files"), body.get("previous"), self.path.startswith("/page")
+        if opened:
+            if self.path == "/page-repair":
+                shot = "\nThe picture shows its first screen on a phone. Fix anything that looks broken there too." if body.get("image") else ""
+                return open_files(base + f"\nCURRENT FILES:\n{show_files(files)}\n\nTHE TEST FOUND:\n{body['errors']}\n{shot}\nFix the cause, not the check, unless the check itself is wrong.", files, body.get("image"))
+            if prev:
+                same = prev if prev.get("page_html") else None  # a records app has no page yet, so it is written whole
+                return open_files(base + f"\nCURRENT FILES (keep the tables and their data: only add fields, never drop or rename):\n{show_files(prev)}\n\nREQUESTED CHANGE: {body.get('change')}\n", same)
+            return open_files(base)
+        prompt = base
+        if prev:
+            prompt += f"\nCURRENT app.py (keep its tables and data compatible; only add columns, never drop):\n{prev['app_py']}\n\nREQUESTED CHANGE: {body.get('change')}\n"
+        if self.path == "/repair":
+            prompt += f"\nCURRENT FILES:\n{json.dumps(files)}\n\nTHESE CHECKS FAILED:\n{body['errors']}\n\nFix the app. Return the full corrected JSON."
+        return ask(CODE_SYSTEM, prompt + ("" if self.path == "/repair" else "\nWrite the app now."), 32000, json_only=True)
+
+    def _slowly(self, work):
+        """Writing an app takes minutes. Spaces go out while it runs, so nothing on the way decides the line is dead. JSON ignores them."""
+        self.send_response(200)
+        self.send_header("content-type", "application/json")
+        self.end_headers()
+        box, t0 = {}, time.time()
+
+        def run():
+            try:
+                box["out"] = work()
+            except Exception as e:
+                box["out"] = {"error": str(e)[:500], "_status": 422 if isinstance(e, Declined) else 502}
+        t = threading.Thread(target=run, daemon=True)
+        t.start()
+        while t.is_alive():
+            t.join(8)
+            self.wfile.write(b" ")
+            self.wfile.flush()
+        box["out"]["_seconds"] = round(time.time() - t0, 1)
+        self.wfile.write(json.dumps(box["out"]).encode())
+
     def do_GET(self):
         if self.path.startswith("/health"):
             return self._send(200, {"ok": True, "model": MODEL, "gateway": bool(gateways())})
@@ -119,28 +294,27 @@ class H(BaseHTTPRequestHandler):
         try:
             if self.path == "/spec":
                 existing = "\n".join(f"- {e}" for e in body.get("existing", [])) or "- none"
-                out = ask(SPEC_SYSTEM, f"Member: {body.get('owner','family member')}\nRequest: {body['request']}\nApps this family already has:\n{existing}", 1500, json_only=True)
-            elif self.path == "/code":
-                prompt = f"KIT DOCUMENTATION:\n{body['kit_doc']}\n\nAPP SPEC:\n{json.dumps(body['spec'])}\n"
-                if body.get("previous_code"):
-                    prompt += f"\nCURRENT app.py (keep its tables and data compatible; only add columns, never drop):\n{body['previous_code']}\n\nREQUESTED CHANGE: {body.get('change')}\n"
-                prompt += "\nWrite the app now."
-                out = ask(CODE_SYSTEM, prompt, 8000, json_only=True)
-            elif self.path == "/repair":
-                prompt = f"KIT DOCUMENTATION:\n{body['kit_doc']}\n\nAPP SPEC:\n{json.dumps(body['spec'])}\n\nCURRENT FILES:\n{json.dumps(body['files'])}\n\nTHESE CHECKS FAILED:\n{body['errors']}\n\nFix the app. Return the full corrected JSON."
-                out = ask(CODE_SYSTEM, prompt, 8000, json_only=True)
+                prompt = f"Member: {body.get('owner','family member')}\nRequest: {body['request']}\nApps this family already has:\n{existing}"
+                if body.get("current"):
+                    prompt = f"CURRENT APP PLAN:\n{json.dumps(body['current'])}\n\nThe member wants this change: {body['request']}\n\nReturn the full plan for the app after the change. Keep title, slug, tables and engine unless the change needs otherwise. A records app becomes open when the change needs anything the ready-made design cannot show."
+                out = ask(SPEC_SYSTEM, prompt, 8000, json_only=True, effort="low")
+            elif self.path in ("/code", "/repair", "/page", "/page-repair"):
+                return self._slowly(lambda: self._write(body))
+            elif self.path == "/assist":
+                text = ask(ASSIST_SYSTEM, f"App: {body.get('title','')}\nInstruction:\n{body['prompt']}" + ("\nReply with one JSON object only." if body.get("json") else ""), 6000, json_only=bool(body.get("json")), effort="low", image=body.get("image"))
+                out = {"data": text} if body.get("json") else {"text": text.strip()}
             elif self.path == "/narrate":
-                out = {"text": ask(NARRATE_SYSTEM, "FACTS:\n" + json.dumps(body["facts"]), 300).strip()}
+                out = {"text": ask(NARRATE_SYSTEM, "FACTS:\n" + json.dumps(body["facts"]), 2000, effort="low").strip()}
             elif self.path == "/fields":
-                out = ask(FIELDS_SYSTEM, f"Today: {body.get('today')}\nFields: {json.dumps(body['fields'])}\nSentence: {body['transcript']}", 600, json_only=True)
+                out = ask(FIELDS_SYSTEM, f"Today: {body.get('today')}\nFields: {json.dumps(body['fields'])}\nSentence: {body['transcript']}", 2000, json_only=True, effort="low")
             elif self.path == "/offer":
-                out = ask(OFFER_SYSTEM, body["text"], 400, json_only=True)
+                out = ask(OFFER_SYSTEM, body["text"], 2000, json_only=True, effort="low")
             else:
                 return self._send(404, {"error": "not found"})
             out["_seconds"] = round(time.time() - t0, 1)
             self._send(200, out)
         except Exception as e:
-            self._send(502, {"error": str(e)[:500], "_seconds": round(time.time() - t0, 1)})
+            self._send(422 if isinstance(e, Declined) else 502, {"error": str(e)[:500], "_seconds": round(time.time() - t0, 1)})
 
 
 if __name__ == "__main__":
