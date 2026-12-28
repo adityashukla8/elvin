@@ -5,7 +5,8 @@
     var target=document.getElementById(mic.dataset.target||'heytext'), hint=$('#hint'), rec=null, chunks=[];
     mic.addEventListener('click', async function(){
       if(rec && rec.state==='recording'){ rec.stop(); return; }
-      try{ var stream=await navigator.mediaDevices.getUserMedia({audio:true}); }catch(e){ if(hint) hint.textContent='Microphone not allowed. Type instead.'; return; }
+      if(!navigator.mediaDevices || !window.MediaRecorder){ if(hint) hint.textContent='This browser cannot record. Type instead.'; return; }
+    try{ var stream=await navigator.mediaDevices.getUserMedia({audio:true}); }catch(e){ if(hint) hint.textContent='Microphone not allowed. Type instead.'; return; }
       chunks=[]; rec=new MediaRecorder(stream); rec.ondataavailable=function(e){chunks.push(e.data)};
       rec.onstop=async function(){ stream.getTracks().forEach(function(t){t.stop()}); mic.classList.remove('on'); mic.querySelector('span').textContent='Speak'; if(hint) hint.textContent='Listening done…';
         var fd=new FormData(); fd.append('audio', new Blob(chunks,{type:rec.mimeType||'audio/webm'}), 'say.webm');

@@ -90,6 +90,7 @@
 
   var rec=null, chunks=[], mic=$('mic'), micText=mic.querySelector('span');
   mic.onclick=async function(){ if(rec && rec.state==='recording'){ rec.stop(); return; }
+    if(!navigator.mediaDevices || !window.MediaRecorder){ hint.textContent='This browser cannot record. Type instead.'; return; }
     try{ var stream=await navigator.mediaDevices.getUserMedia({audio:true}); }catch(e){ hint.textContent='The microphone is not allowed here. Type instead.'; return; }
     chunks=[]; rec=new MediaRecorder(stream); rec.ondataavailable=function(e){ chunks.push(e.data); };
     rec.onstop=async function(){ stream.getTracks().forEach(function(t){ t.stop(); }); mic.classList.remove('on'); micText.textContent='Speak'; hint.textContent='Writing it down…'; var fd=new FormData(); fd.append('audio',new Blob(chunks,{type:rec.mimeType||'audio/webm'}),'say.webm');
