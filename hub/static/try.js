@@ -29,12 +29,63 @@
     im.onload=function(){ if(im.offsetHeight<=342) b.remove(); };
     fig.appendChild(box); fig.appendChild(el('figcaption','',null,el('span','',cap2||'What the page looked like, opened away from your device'),b)); return fig; }
 
-  function verdict(r, req){ var v=r.verdict||{}, d=el('div','out'), top=el('div','verdict '+(v.level||'unknown')), rs=(v.reasons||[]).slice();
+  function day(d){ var t=new Date(String(d)+'T00:00:00'); return isNaN(t)?String(d||''):t.toLocaleDateString('en-GB',{day:'numeric',month:'long',year:'numeric'}); }
+  function at(href, page){ href=String(href||''); return page && href.indexOf('#')<0?href+'#page='+page:href; }
+  // only this site's own addresses become links
+  function link(cls, text, href){ var a=el('a',cls,text); if(!/^\/(?!\/)/.test(href)) return el('span','',text); a.href=href; a.target='_blank'; a.rel='noopener'; return a; }
+  async function post(path, data){ var fd=new FormData(); Object.keys(data||{}).forEach(function(k){ fd.append(k,data[k]); }); var res=await fetch(path,{method:'POST',body:fd}), d=await res.json().catch(function(){ return {}; }); if(!res.ok && d.ok!==false) d={ok:false}; return d; }
+  function button(cls, text, act){ var b=el('button',cls,text); b.type='button'; b.onclick=act; return b; }
+
+  // the message beside the real policy
+  function versus(p){ var bad=(p.rows||[]).filter(function(x){ return !x.ok; }).length, whose=p.whose||'your', s=el('section','versus '+(bad?'off':'same')), ul=el('ul','pairs');
+    s.appendChild(el('h3','','Checked against '+whose+' policy'));
+    var intro=el('p','',bad?bad+(bad===1?' thing does':' things do')+' not match ':'What it says matches '); intro.appendChild(link('',p.title||'the policy',p.href)); intro.appendChild(document.createTextNode('.')); s.appendChild(intro);
+    (p.rows||[]).forEach(function(x){ var mark=el('b','mark '+(x.ok?'yes':'no'),x.ok?'Matches':x.real?'Does not match':'Not in the policy'), real=el('div','',null,el('span','','The policy says'),el('p','',x.real||'Nothing about this'));
+      if(x.page) real.appendChild(link('','Page '+x.page,at(p.href,x.page)));
+      ul.appendChild(el('li',x.ok?'':'bad',null,el('div','top',null,el('h4','',x.label),mark),el('div','two',null,el('div','said',null,el('span','','The message says'),el('p','',x.said||'Nothing')),real))); });
+    s.appendChild(ul); return s; }
+
+  // nothing is kept until one of these buttons is pressed
+  function saving(o, id){ var box=el('section','keep');
+    function say2(cls, title, text, href){ box.className='keep '+cls; box.replaceChildren(el('h3','',title)); if(text) box.appendChild(el('p','',text)); if(href) box.appendChild(link('btn small','Open it',href)); }
+    function done(x){ say2('saved',x.shared?'Saved and shared with family':'Saved for you only',x.reply||'You can now ask questions about it.',x.href); }
+    if(o.state==='refused'){ say2('refused','Not added to your papers',o.reply||'Elvin does not keep files it does not trust.'); return box; }
+    if(o.state==='saved'){ done(o); return box; }
+    if(o.state!=='offer') return null;
+    box.appendChild(el('h3','','Add this to your papers?')); box.appendChild(el('p','','Check what Elvin read. Nothing is kept until you choose.'));
+    var dl=el('dl','facts2'); [['Document',o.title],['Name on it',o.holder]].concat((o.fields||[]).map(function(f){ return [f.label,f.value]; })).forEach(function(x){ if(x[1]) dl.appendChild(el('div','',null,el('dt','',x[0]),el('dd','',x[1]))); }); box.appendChild(dl);
+    if(o.caution) box.appendChild(el('p','warn',o.caution));
+    var note=el('p','notice'), acts=el('div','choose'); note.setAttribute('role','status');
+    function busy(on){ acts.querySelectorAll('button').forEach(function(b){ b.disabled=on; }); }
+    async function save(share){ busy(true); note.className='notice waiting'; note.textContent='Saving it to Box, then making it searchable. This takes up to 20 seconds.';
+      try{ var d=await post('/papers/'+id+'/save',{share:share}); if(d.ok){ o=d.save||{}; done({shared:o.shared!=null?o.shared:!!share,reply:d.reply||o.reply,href:o.href}); return; } note.textContent=d.reply||'It was not saved. Please try again.'; }
+      catch(e){ note.textContent='The connection dropped before Elvin could confirm it. Reload to see whether it was saved.'; } note.className='notice'; busy(false); }
+    acts.appendChild(button('btn primary','Add for me only',function(){ save(0); })); acts.appendChild(button('btn','Add and share with family',function(){ save(1); }));
+    acts.appendChild(button('plain','Not now',async function(){ busy(true); try{ var d=await post('/papers/'+id+'/decline'); if(!d.ok) throw 0; say2('','Not added','Elvin did not add this to your papers.'); }catch(e){ note.textContent='That did not go through. Nothing was saved.'; busy(false); } }));
+    box.appendChild(acts); box.appendChild(note); return box; }
+
+  function locked(list){ var open=list.some(function(x){ return !x.blocked; }), s=el('section','locked'+(open?' open':'')), ul=el('ul');
+    s.appendChild(el('h3','',open?'This computer was not fully cut off':'Opened with no internet')); s.appendChild(el('p','','Elvin ran these tests on that computer, to see whether anything could get out. They are not things your file did.'));
+    list.forEach(function(x){ ul.appendChild(el('li','',null,el('div','top',null,el('h4','',cap(x.try)),el('b','mark '+(x.blocked?'yes':'no'),x.blocked?'Blocked':'Not blocked')),x.target?el('p','',x.target):null,el('code','',x.result))); });
+    s.appendChild(ul); return s; }
+
+  function before(list){ var fam=list.some(function(m){ return m.who!=='you'; }), s=el('section','seen',null,el('h3','',fam?'Your family has seen this before':'You have seen this before'));
+    list.forEach(function(m){ s.appendChild(el('p','',(m.who==='you'?'You checked something like it on ':'Someone in your family was sent something like it on ')+day(m.when)+(m.level==='danger'?'. It was marked “Do not trust this”.':'.'))); }); return s; }
+
+  function answered(p, reply){ var d=el('div','out'), top=el('div','verdict '+(p.found?'found':'unknown')); top.appendChild(el('h2','',p.found?'What the paper says':'Not in the papers')); top.appendChild(el('p','',p.answer||reply)); top.appendChild(hear(p.answer||reply||'')); d.appendChild(top);
+    if((p.sources||[]).length){ var s=el('section','sources',null,el('h3','','Where it says so')); p.sources.forEach(function(x){ var q=el('blockquote','',x.quote); s.appendChild(el('figure','',null,x.quote?q:null,el('figcaption','',null,el('span','',x.title+(x.page?', page '+x.page:'')),link('btn small',x.page?'Open page '+x.page:'Open it',at(x.href,x.page))))); }); d.appendChild(s); }
+    if(p.found) d.appendChild(el('p','notice','Elvin can misread a paper. For a claim or a payment, read the page or call the company.')); return d; }
+
+  function verdict(r, req, id){ var v=r.verdict||{}, d=el('div','out'), top=el('div','verdict '+(v.level||'unknown')), rs=(v.reasons||[]).slice();
     top.appendChild(el('h2','',r.level_word||'Could not check'));
     var say1=r.spoken||''; if(r.level_word && say1.indexOf(r.level_word+'.')===0) say1=say1.slice(r.level_word.length+1).trim();
     if(say1) top.appendChild(el('p','',cap(say1)+(/[.!?]$/.test(say1)?'':'.')));
     if(r.sprite) top.insertBefore(el('p','apart','Opened on a throwaway computer, not yours. That computer is now destroyed.'), top.children[1]||null);
     top.appendChild(hear(r.spoken||r.level_word||'')); d.appendChild(top);
+    if(r.papers && (r.papers.rows||[]).length) d.appendChild(versus(r.papers));
+    if((r.memory||[]).length) d.appendChild(before(r.memory));
+    if((r.hidden_text||[]).length){ var hid=el('section','hid',null,el('h3','','Hidden words in this file'),el('p','','You would not see these when reading it.')); r.hidden_text.forEach(function(t){ hid.appendChild(el('blockquote','',t)); }); d.appendChild(hid); }
+    var kept=r.save && id?saving(r.save,id):null; if(kept) d.appendChild(kept);
     if((r.details||[]).length){ var dl=el('dl','bill'); r.details.forEach(function(x){ dl.appendChild(el('div','',null,el('dt','',x.label),el('dd','',x.value))); }); d.appendChild(el('section','',null,el('h3','','What the document says'),dl)); }
     var ul=el('ul','reasons'), seen=say1.toLowerCase(); function li(t){ ul.appendChild(el('li','',cap(t))); }
     rs.forEach(function(x){ if(rs.length>1 || seen.indexOf(x.toLowerCase())<0) li(x); });
@@ -44,8 +95,8 @@
     if(r.from_addr) li('Sent from '+r.from_addr);
     (r.links||[]).forEach(function(l){ li('It links to '+(l.final_host||l.url)+(l.age_days!=null&&l.age_days<365?', a site registered '+l.age_days+' days ago':'')); });
     (r.attachments||[]).forEach(function(a){ li('Attachment: '+a.name); });
-    (r.memory||[]).forEach(function(m){ li(m.who==='you'?'You checked something like this on '+m.when:'Someone in your family was sent something like this on '+m.when); });
     if(ul.children.length) d.appendChild(el('section','',null,el('h3','','What Elvin found'),ul));
+    if((r.isolation||[]).length) d.appendChild(locked(r.isolation));
     if(r.shot) d.appendChild(shot(r.shot));
     if(v.level==='clear') d.appendChild(el('p','notice','This is not a guarantee. Before paying or giving a password, call the company on a number you already have.'));
     var how=el('ul'); [ 'Opened on '+r.sprite+(r.sealed?', with its internet switched off':'')+', which has been destroyed', 'Took '+r.seconds_total+' seconds', 'Nothing was typed into any page' ].concat(r.error?['Problem: '+r.error]:[]).forEach(function(t){ how.appendChild(el('li','',t)); });
@@ -62,12 +113,12 @@
     var ul=el('ul','reasons'); (o.assumed||[]).forEach(function(t){ ul.appendChild(el('li','',t)); }); d.appendChild(el('section','',null,el('h3','','What I assumed'),ul));
     d.appendChild(el('p','notice','Before signing, ask for the product’s registration number and check it on the regulator’s own site.')); return d; }
 
-  function finish(j){ var r=j.result||{}; if(j.kind==='make') return made(j); return verdict(r,j.request||{}); }
+  function finish(j, id){ var r=j.result||{}; if(j.kind==='make') return made(j); return verdict(r,j.request||{},id); }
   // every job is followed to its end, so asking something else meanwhile never loses an answer. Only the newest one draws on the panel
   function follow(id, kind, line){ current=id; var fails=0, last='';
     (async function tick(){ try{ var res=await fetch('/jobs/'+id+'.json'), j=await res.json(), mine=current===id;
         if(j.status==='missing'){ if(mine) show(el('p','notice','That result is not available in this browser.')); return; }
-        if(j.status!=='running'){ if(mine){ show(finish(j)); current=null; } var t=j.kind==='make'?(j.status==='done'?j.result.title+' is ready. You can open it on the result panel.':cap((j.result||{}).error)):((j.result||{}).spoken||''); if(line) line.textContent=t; else line=msg('elvin',t); if(!mine){ var o=el('a','btn small','Show it'), w=el('span','answers'); o.href='/'+kind+'/'+id; w.appendChild(o); line.appendChild(w); } past.push({who:'elvin',text:String(t).slice(0,400)}); thread.scrollTop=thread.scrollHeight; return; }
+        if(j.status!=='running'){ if(mine){ show(finish(j,id)); current=null; } var t=j.kind==='make'?(j.status==='done'?j.result.title+' is ready. You can open it on the result panel.':cap((j.result||{}).error)):((j.result||{}).spoken||'')+(((j.result||{}).save||{}).state==='offer'?' You can add it to your papers on the result panel.':''); if(line) line.textContent=t; else line=msg('elvin',t); if(!mine){ var o=el('a','btn small','Show it'), w=el('span','answers'); o.href='/'+kind+'/'+id; w.appendChild(o); line.appendChild(w); } past.push({who:'elvin',text:String(t).slice(0,400)}); thread.scrollTop=thread.scrollHeight; return; }
         var s=stage(kind,j.step); if(mine && String(s)!==last){ last=String(s); show(working(kind,j.step)); } fails=0;
       }catch(e){ if(++fails>8){ if(current===id) show(el('p','notice','The connection dropped. Reload the page to see the result.')); return; } }
       setTimeout(tick,1500); })(); }
@@ -78,7 +129,7 @@
     say.value=''; grow(); setFile(null); send.disabled=true; var line=msg('elvin','One moment…'); line.classList.add('waiting'); toEnd();
     try{ var r=await fetch('/ask',{method:'POST',body:fd}); if(!r.ok) throw 0; var d=await r.json(); keep=d.keep||''; line.textContent=d.reply; line.classList.remove('waiting'); past.push({who:'elvin',text:d.reply}); if((d.links||[]).length){ var ls=el('span','answers'); d.links.forEach(function(l){ var a=el('a','btn small',l.label); a.href=l.href; ls.appendChild(a); }); line.appendChild(ls); }
       if(d.state==='job'){ shown=true; show(working(d.kind,'')); history.replaceState(null,'','/'+d.kind+'/'+d.job); follow(d.job,d.kind,line); }
-      else if(d.state==='offer'){ current=null; shown=true; show(money(d.offer)); } else if(d.state==='limit' && !current){ show(el('p','notice',d.reply)); } }
+      else if(d.state==='papers'){ current=null; shown=true; show(answered(d.papers||{},d.reply)); } else if(d.state==='offer'){ current=null; shown=true; show(money(d.offer)); } else if(d.state==='limit' && !current){ show(el('p','notice',d.reply)); } }
     catch(e){ past.pop(); line.classList.remove('waiting'); line.textContent='I could not send that. Check your connection and try again.'; say.value=text; grow(); setFile(f); }
     send.disabled=false; if(shown) thread.scrollTop=thread.scrollHeight; else toEnd(); if(!matchMedia('(pointer:coarse)').matches) say.focus(); }
 
@@ -87,7 +138,14 @@
   say.onpaste=function(e){ var f=e.clipboardData && e.clipboardData.files[0]; if(f){ e.preventDefault(); setFile(f); } };
   up.onchange=function(){ setFile(up.files[0]); say.focus(); }; $('unfile').onclick=function(){ setFile(null); say.focus(); };
   ['dragover','dragleave','drop'].forEach(function(n){ room.addEventListener(n,function(e){ e.preventDefault(); form.classList.toggle('over',n==='dragover'); if(n==='drop' && e.dataTransfer.files[0]){ setFile(e.dataTransfer.files[0]); say.focus(); } }); });
-  $('starts').onclick=function(e){ var b=e.target.closest('button'); if(!b) return; if(b.dataset.file){ up.click(); return; } say.value=b.textContent; grow(); say.focus(); };
+  if($('papers')) $('papers').onclick=function(e){ var b=e.target.closest('button[data-do]'); if(!b) return; var li=b.closest('li'), id=li.dataset.id, note=li.querySelector('.notice'), what=b.dataset.do, sure=li.querySelector('.sure');
+    if(what==='ask' || what==='stay'){ sure.hidden=what==='stay'; li.querySelector(what==='ask'?'[data-do=stay]':'[data-do=ask]').focus(); return; }
+    b.disabled=true; note.textContent='One moment…';
+    post('/papers/'+id+'/'+what,what==='share'?{share:b.dataset.to}:{}).then(function(d){ if(!d.ok) throw 0; note.textContent='';
+      if(what==='remove'){ var ul=li.parentNode; li.remove(); if(!ul.children.length) ul.replaceWith(el('p','notice','No papers left. Attach one to add it again.')); return; }
+      var on=b.dataset.to==='1'; li.querySelector('.state').textContent=on?'Shared with family':'Only you'; b.dataset.to=on?'0':'1'; b.textContent=on?'Stop sharing':'Share with family'; b.disabled=false;
+    }).catch(function(){ note.textContent='That did not go through. Please try again.'; b.disabled=false; }); };
+  blank.onclick=function(e){ var b=e.target.closest('.starts button'); if(!b) return; if(b.dataset.file){ up.click(); return; } say.value=b.textContent; grow(); say.focus(); };
 
   var rec=null, chunks=[], mic=$('mic'), micText=mic.querySelector('span');
   mic.onclick=async function(){ if(rec && rec.state==='recording'){ rec.stop(); return; }

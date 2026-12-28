@@ -1,5 +1,5 @@
 """Gateways and internal services the hub talks to. Every outside call goes through a Sprites connector."""
-import base64, json, os, subprocess, urllib.parse, urllib.request, urllib.error
+import base64, json, os, subprocess, time, urllib.parse, urllib.request, urllib.error
 
 INTERNAL = "http://{service}--{sprite}.sprite.internal"
 _GW = {}
@@ -72,6 +72,10 @@ def records_upload(folder, name, content):
                 {"folder": folder, "name": name, "content_b64": base64.b64encode(content).decode()}, timeout=120)
 
 
+def records_file(folder, file_id):
+    return http("GET", INTERNAL.format(service="records", sprite="hm-records") + f"/file/{file_id}?folder={folder}", timeout=90, raw=True)
+
+
 def app_url(sprite):
     return INTERNAL.format(service="http", sprite=sprite)
 
@@ -136,6 +140,30 @@ def recall(namespaces, query, top_k=3):
                 out.append({"ns": ns, "score": hit.get("_score") or hit.get("score"), "id": hit.get("_id") or hit.get("id"), **{k: fields.get(k) for k in ("text", "kind", "owner", "level", "when")}})
     out.sort(key=lambda h: -(h.get("score") or 0))
     return out[:top_k]
+
+
+def index_paper(owner, paper, passages):
+    """Each passage of a saved paper, so a question finds the right page. Papers have namespaces of their own, apart from the memory of checks."""
+    for i in range(0, len(passages), 40):
+        docs = [{"_id": f"{paper}-{i + n}", "text": p["text"][:2000], "paper": paper, "page": p["page"]} for n, p in enumerate(passages[i:i + 40])]
+        for wait in (1, 3, 6, 0):  # the same ids are written again, so trying twice is safe
+            st, d = _pc(f"/namespaces/papers-{owner}/documents/upsert", {"documents": docs})
+            if st in (200, 201, 202) or not wait or 400 <= st < 429:
+                break
+            time.sleep(wait)
+        if st not in (200, 201, 202):
+            raise RuntimeError(f"the index answered {st}: {str(d)[:160]}")
+
+
+def find_passages(owners, query, top_k=12):
+    out = []
+    for o in owners:
+        st, d = _pc(f"/namespaces/papers-{o}/documents/search", {"top_k": top_k, "score_by": [{"type": "embed", "fields": ["text"], "query": query[:1000]}], "include_fields": ["text", "paper", "page"]})
+        if st == 200:
+            for hit in d.get("matches") or (d.get("result") or {}).get("hits") or []:
+                f = hit.get("fields") or hit
+                out.append({"score": hit.get("_score") or hit.get("score") or 0, "text": f.get("text") or "", "paper": f.get("paper"), "page": int(f.get("page") or 1)})
+    return sorted(out, key=lambda h: -h["score"])
 
 
 # ---- AgentMail --------------------------------------------------------------

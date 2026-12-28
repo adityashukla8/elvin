@@ -7,12 +7,15 @@ import textwrap, base64, hashlib, hmac, json, os, re, secrets, sqlite3, subproce
 from datetime import datetime, timedelta, timezone
 from urllib.parse import parse_qs, quote, urlencode
 
+from concurrent.futures import ThreadPoolExecutor
+
 from fastapi import FastAPI, Request, Response, UploadFile, File, Form
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, FileResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
+import papers
 import services as svc
 from router import route, classify_input, check_path
 from kit import openpage
@@ -80,6 +83,7 @@ with db() as c:
     CREATE TABLE IF NOT EXISTS ai_use(slug TEXT, day TEXT, n INTEGER DEFAULT 0, PRIMARY KEY(slug, day));
     CREATE TABLE IF NOT EXISTS profiles(member TEXT PRIMARY KEY, age TEXT, about TEXT, style TEXT, text TEXT, updated TEXT);
     CREATE TABLE IF NOT EXISTS reminders(id INTEGER PRIMARY KEY, slug TEXT, member TEXT, text TEXT, at TEXT, every TEXT, last TEXT);
+    CREATE TABLE IF NOT EXISTS papers(id TEXT PRIMARY KEY, owner TEXT, shared INTEGER DEFAULT 0, box_id TEXT, name TEXT, sha256 TEXT, title TEXT, holder TEXT, facts TEXT, places TEXT, pages INTEGER, created TEXT);
     CREATE TABLE IF NOT EXISTS mail(message_id TEXT PRIMARY KEY, seen TEXT, job TEXT);
     """)
     for t in ("apps", "changes"):
@@ -260,7 +264,7 @@ def try_page(request, job=None):
         req, res = json.loads(r["request"] or "{}"), json.loads(r["result"] or "{}")
         recent.append({"id": r["id"], "kind": r["kind"], "title": textwrap.shorten(req.get("file") or req.get("text") or "", 74, placeholder="…"), "status": r["status"],
                        "level": (res.get("verdict") or {}).get("level")})
-    return render("try.html", request, apps=apps, recent=recent, start=job["id"] if job else "", known=bool(profile_text(member)))
+    return render("try.html", request, apps=apps, recent=recent, start=job["id"] if job else "", papers=[paper_view(p, member) for p in papers_for(member)], known=bool(profile_text(member)))
 
 
 @app.get("/try", response_class=HTMLResponse)
@@ -364,6 +368,7 @@ def talk(request, member, guest, text, history):
     except (ValueError, AttributeError, TypeError):
         said = []
     facts = {"today": datetime.now(TZ).strftime("%A %d %B %Y, %H:%M"), "signed_in": not guest, "links_that_work": ["signin"] if guest else ["about"] + (["board"] if MEMBERS[member].get("admin") else [])}
+    facts["saved_papers"] = [{"title": p["title"], "holder": p["holder"], "from": "a made-up sample" if p["owner"] == "sample" else "their own" if p["owner"] == member else MEMBERS[p["owner"]]["name"] + " shared it"} for p in papers_for(member)]
     if guest:
         facts["note"] = "A guest. Nothing is known about them except this conversation. Guests may make one app a day, and it is deleted after a day."
     else:
@@ -376,7 +381,7 @@ def talk(request, member, guest, text, history):
             recent.append({"when": j["created"][:16].replace("T", " "), "what": "asked for an app" if j["kind"] == "make" else "checked something", "asked": str(req.get("text") or req.get("file") or "")[:160], "outcome": res.get("level_word") or ("built" if j["status"] == "done" else j["status"]), **({"why": str(res["error"])[:250]} if res.get("error") and j["kind"] == "make" else {})})
         facts.update({"family_role": MEMBERS[member]["name"], "about_them": profile_text(member) or "They have not filled in the About you page.", "their_apps": apps, "recent": recent,
                       "kept": "I keep what they write in About you, their apps, and what they asked me to check or build. " + ("They are the family admin and can see the family board." if MEMBERS[member].get("admin") else "Other members cannot see it, but the family admin sees a board of checks and apps.") + " If something dangerous reaches two members, the second is told that someone in the family was sent it too, without saying who.",
-                      "documents": "I only open their documents folder for an app that needs it. I do not read it for this conversation."})
+                      "documents": "I answer from saved_papers when asked: those they approved, and those the family shared with them. I never say whether anyone has papers that are not shared."})
     try:
         st, d = svc.builder("/chat", {"text": text[:4000], "history": said, "facts": facts}, timeout=60)
     except Exception:
@@ -424,12 +429,19 @@ async def ask(request: Request, text: str = Form(""), prev: str = Form(""), hist
     if upload and upload.filename and not data:
         return JSONResponse({"state": "reply", "reply": "That file is empty, so there is nothing to look at. Try attaching it again."})
     name = re.sub(r"[^A-Za-z0-9._-]", "_", upload.filename)[-80:] if data else None
+    if not data and papers.is_question(text):
+        out = await run_in_threadpool(ask_papers, request, member, guest, text.strip()[:600])
+        if out:
+            return JSONResponse(out)
     r = route(text[:20000], name, prev[:4000])
     if r.get("talk"):
         t = await run_in_threadpool(talk, request, member, guest, text, history[:20000])
         if t and t["do"] == "limit":
             if r["do"] == "ask":
                 return JSONResponse({"state": "limit", "reply": "That is all the questions I can answer today. " + ("Family members can sign in and carry on. " if guest else "") + "You can still paste something to check, or describe an app."})
+        elif t and t["do"] == "papers":
+            out = await run_in_threadpool(ask_papers, request, member, guest, t["request"] or text)
+            return JSONResponse(out or {"state": "reply", "reply": "I have no saved paper that I can look in for that. Attach one and say “add this to my records”.", "keep": ""})
         elif t and t["do"] == "make":
             r = {"do": "make", "text": t["request"] or text}
         elif t and t["do"] == "check":
@@ -460,7 +472,7 @@ async def ask(request: Request, text: str = Form(""), prev: str = Form(""), hist
             open(os.path.join(DATA, "uploads", f"{jid}_{name}"), "wb").write(data)
         req, step = {"kind": r["kind"], "text": r["text"], "file": name, "size": len(data)}, "starting a fresh computer"
         target, args = run_check, (jid, member, req)
-        reply = "I am opening it on a throwaway computer, not on yours."
+        reply = "I am scanning it on a throwaway computer with no internet first. If it is fine, you decide whether I save it." if data and member in MEMBERS and papers.wants_saving(text) else "I am opening it on a throwaway computer, not on yours."
     with db() as c:
         c.execute("INSERT INTO jobs(id,kind,owner,status,step,request,created) VALUES(?,?,?,?,?,?,?)", (jid, kind, member, "running", step, json.dumps(req), now()))
     threading.Thread(target=target, args=args, daemon=True).start()
@@ -501,8 +513,18 @@ def run_check(jid, member, req):
         threading.Thread(target=lambda: _destroy(sprite), daemon=True).start()
     job_update(jid, step="writing the answer")
     words = result.pop("text_read", "") or ""
-    read_signs(kind, result, words)
+    pages = [str(p) for p in result.pop("pages_text", None) or ([words] if words.strip() else [])]
+    sha = result.pop("sha256", None)
+    with ThreadPoolExecutor(2) as pool:  # two readings of the same words, side by side
+        facts = pool.submit(read_facts, kind, req, pages)
+        read_signs(kind, result, words)
+        facts = facts.result()
+    against_papers(result, req, member, facts, words, sha)
+    offer_to_save(jid, result, req, member, facts, pages, sha)
     result["memory"] = memory_lookup(kind, result, member, words)
+    if (result.get("papers") or {}).get("ok"):  # it agrees with the family's own paper, so a fake that looked like it says nothing about this one
+        result["memory"] = [m for m in result["memory"] if m["level"] != "danger"]
+    family_warning(result)
     result["spoken"] = narrate(kind, result, member)
     result["level_word"] = LEVEL_WORDS.get(result["verdict"]["level"], "")
     result["seconds_total"] = round(time.time() - t0, 1)
@@ -513,6 +535,229 @@ def run_check(jid, member, req):
     memory_store(jid, kind, result, member, words)
     if result["verdict"]["level"] == "danger" and member in ("dad", "mum"):
         alert_son(member, kind, result, jid)
+
+
+# ------------------------------------------------------------------ the family's own papers
+def papers_for(member):
+    """What this person may ask about: their own and what the family shared. A guest gets the made-up sample and nothing else."""
+    with db() as c:
+        rows = c.execute("SELECT * FROM papers WHERE owner=? OR (shared=1 AND owner!='sample') ORDER BY created DESC", (member,)) if member in MEMBERS else c.execute("SELECT * FROM papers WHERE owner='sample'")
+        return [{**dict(r), "facts": json.loads(r["facts"] or "{}"), "where": json.loads(r["places"] or "{}")} for r in rows]
+
+
+def paper_get(pid, member):
+    return next((p for p in papers_for(member) if p["id"] == pid), None)
+
+
+def whose(p, member):
+    return "the sample" if p["owner"] == "sample" else "your" if p["owner"] == member else MEMBERS[p["owner"]]["name"] + "’s"
+
+
+def paper_view(p, member):
+    return {"id": p["id"], "title": p["title"], "holder": p["holder"], "shared": bool(p["shared"]), "mine": p["owner"] == member, "whose": whose(p, member), "sample": p["owner"] == "sample", "created": p["created"], "href": f"/papers/{p['id']}/file"}
+
+
+def passages_for(member, query, mine=None):
+    mine = {p["id"]: p for p in (papers_for(member) if mine is None else mine)}
+    return [{**h, "title": mine[h["paper"]]["title"]} for h in svc.find_passages(sorted({p["owner"] for p in mine.values()}), query) if h["paper"] in mine] if mine else []
+
+
+def ask_papers(request, member, guest, question):
+    """Pinecone finds the passages, the model reads only those, and code keeps an answer only if its quotes are really there."""
+    mine = papers_for(member)
+    if not mine:
+        return None
+    if not spend("chat-" + (guest_key(request) if guest else member), 1, 25 if guest else 200) or guest and not spend("chat-guests", 1, 400):
+        return {"state": "limit", "reply": "That is all the questions I can answer today."}
+    t0, found = time.time(), passages_for(member, question, mine)[:7]
+    if not found:
+        return {"state": "reply", "reply": "I could not search your papers just now. Please try again in a minute.", "keep": ""}
+    st, d = svc.builder("/answer", {"question": question, "passages": [{"title": p["title"], "page": p["page"], "text": p["text"]} for p in found], "today": now()[:10]}, timeout=60)
+    if st != 200 or not str(d.get("answer") or "").strip():
+        return {"state": "reply", "reply": "I found the right papers but could not read them just now. Please try again in a minute.", "keep": ""}
+    quotes = papers.true_quotes(d, found)
+    ok = bool(d.get("found") and quotes)
+    answer = str(d["answer"]).strip()[:900] if ok or not d.get("found") else "I could not find a line in your papers that answers that, so I will not guess."
+    titles = {p["id"]: p["title"] for p in mine}
+    event("papers", member, {"found": ok, "searched": len(mine)}, round(time.time() - t0, 1))
+    return {"state": "papers", "reply": answer, "papers": {"found": ok, "answer": answer, "searched": len(mine), "sources": [
+        {"title": titles[q["paper"]], "page": q["page"], "quote": q["quote"], "href": f"/papers/{q['paper']}/file#page={q['page']}"} for q in quotes] if ok else []}}
+
+
+def read_facts(kind, req, pages):
+    """Names, numbers and dates out of a paper or a message. Code then drops whatever is not written in it."""
+    text = "\n".join(pages)
+    if kind == "url" or len(text.strip()) < 25:
+        return None
+    today = datetime.now(TZ).date()
+    st, d = svc.builder("/facts", {"text": text[:14000], "today": today.isoformat()}, timeout=60)
+    return papers.keep_true(d.get("facts"), text, today, message=not req.get("file") or kind == "qr") if st == 200 else None
+
+
+def against_papers(result, req, member, facts, words, sha):
+    """Compares what was sent with the family's own paper. This can raise the level and never lowers it."""
+    mine = papers_for(member)
+    if not facts or not mine:
+        return
+    try:
+        if sha and any(p["sha256"] == sha for p in mine):
+            result["have"] = True
+            return
+        near = list(dict.fromkeys(h["paper"] for h in passages_for(member, words[:900], mine)))
+        p = papers.pick(facts, mine, near)
+        rows = papers.compare(facts, p, CURRENCY, document=bool(req.get("file")) and req.get("kind") == "file") if p else []
+        if not rows:
+            return
+        level, reasons = papers.judge(rows)
+        if level == "caution" and {"threat", "asks_money", "asks_secret"} & set(result.get("signs") or []):
+            level = "danger"  # one wrong fact may be a slip. One wrong fact and a push to act is not
+        v = result["verdict"]
+        result["papers"] = {"id": p["id"], "title": p["title"], "whose": whose(p, member), "sample": p["owner"] == "sample", "ok": level == "clear", "href": f"/papers/{p['id']}/file", "rows": rows}
+        if p["owner"] == "sample":
+            reasons = [r.replace("your own paper", "the sample policy") for r in reasons]
+        if level != "clear":
+            old = [r for r in v.get("reasons") or [] if RANK.get(v.get("level"), 1) >= 2]
+            v["reasons"] = reasons + old
+            v["level"] = max(v.get("level") or "unknown", level, key=RANK.get)
+    except Exception as e:
+        event("papers_failed", member, {"error": str(e)[:200]})
+
+
+def offer_to_save(jid, result, req, member, facts, pages, sha):
+    """Danger is never saved. Anything else is saved only when its owner says so."""
+    if member not in MEMBERS or not req.get("file") or not sha:
+        return
+    asked, level = papers.wants_saving(req.get("text")), result["verdict"].get("level")
+    if not (asked or facts and facts["is_record"] and req.get("kind") != "qr"):  # a picture is usually a message, so it is kept only when asked
+        return
+    if result.get("have"):
+        result["save"] = {"state": "refused", "reply": "This exact paper is already in your records."}
+    elif level == "danger":
+        result["save"] = {"state": "refused", "reply": "I did not save this. It was marked as dangerous, so it stays out of your records."}
+    elif not facts:
+        result["save"] = {"state": "refused", "reply": "I could not read any words in it, so I did not save it. A clearer copy may work."}
+    else:
+        json.dump({"pages": pages, "facts": facts, "sha256": sha}, open(os.path.join(DATA, "uploads", jid + ".pages.json"), "w"))
+        why = [r for r in result["verdict"].get("reasons") or []] if level == "caution" else []
+        result["save"] = {"state": "offer", "title": facts["title"] or req["file"], "holder": facts["holder"], "fields": papers.fields(facts, CURRENCY), "caution": ". ".join(w[0].upper() + w[1:] for w in why[:2])}
+
+
+def store_paper(owner, name, data, kept, shared):
+    """The index first, then Box. The Box connector cannot delete, so the file goes in only once the rest has worked."""
+    pid, ext = uuid.uuid4().hex[:10], os.path.splitext(name)[1].lower()
+    title = kept["facts"]["title"] or os.path.splitext(name)[0]
+    try:
+        svc.index_paper(owner, pid, papers.pages_to_passages(kept["pages"]))
+        st, d = svc.records_upload(owner, re.sub(r"[^\w ,.-]", "", title)[:70].strip() + f" {pid[:4]}{ext}", data)
+        if st != 200 or not d.get("id"):
+            raise RuntimeError(f"box {st}: {str(d)[:120]}")
+    except Exception:
+        forget_paper(owner, pid)
+        raise
+    with db() as c:
+        c.execute("INSERT INTO papers(id,owner,shared,box_id,name,sha256,title,holder,facts,places,pages,created) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+                  (pid, owner, int(shared), d["id"], name, kept["sha256"], title, kept["facts"]["holder"], json.dumps(kept["facts"]), json.dumps(papers.where(kept["facts"], kept["pages"])), len(kept["pages"]), now()))
+    return pid, title
+
+
+def forget_paper(owner, pid):
+    svc.forget("papers-" + owner, [f"{pid}-{n}" for n in range(400)])
+
+
+def own_offer(request, jid):
+    """The check behind an approval. Only the person who sent the file can approve it, not even the admin."""
+    member, guest = who(request)
+    j = job_get(jid)
+    return (member, j) if j and not guest and j["owner"] == member and ((j["result"] or {}).get("save") or {}).get("state") == "offer" else (member, None)
+
+
+SAVING = threading.Lock()
+
+
+def drop_upload(jid):
+    for f in os.listdir(os.path.join(DATA, "uploads")):
+        if f.startswith((jid + "_", jid + ".")):
+            os.remove(os.path.join(DATA, "uploads", f))
+
+
+@app.post("/papers/{jid}/save")
+def paper_save(request: Request, jid: str, share: str = Form("0")):
+    with SAVING:  # two presses save it once
+        member, j = own_offer(request, jid)
+        if not j:
+            return JSONResponse({"ok": False, "reply": "There is nothing waiting to be saved here."}, status_code=404)
+        req = json.loads(j["request"])
+        try:
+            data = open(os.path.join(DATA, "uploads", f"{jid}_{req['file']}"), "rb").read()
+            kept = json.load(open(os.path.join(DATA, "uploads", jid + ".pages.json")))
+        except OSError:
+            return JSONResponse({"ok": False, "reply": "That copy is no longer here. Please attach the paper again."})
+        if hashlib.sha256(data).hexdigest() != kept["sha256"]:
+            event("paper_changed", member, {"job": jid})
+            return JSONResponse({"ok": False, "reply": "This is not the same file that was scanned, so I did not save it."})
+        try:
+            pid, title = store_paper(member, req["file"], data, kept, share == "1")
+        except Exception as e:
+            event("paper_failed", member, {"error": str(e)[:200]})
+            return JSONResponse({"ok": False, "reply": "It could not be saved just now, and nothing was kept. Please try again in a minute."})
+        reply = f"Saved to your records in Box. You can ask me about it now." + (" The family can ask about it too." if share == "1" else " Only you can ask about it.")
+        j["result"]["save"] = {"state": "saved", "reply": reply, "id": pid, "shared": share == "1", "href": f"/papers/{pid}/file"}
+        job_update(jid, result=j["result"])
+        drop_upload(jid)
+    event("paper_saved", member, {"id": pid, "shared": share == "1"})
+    return JSONResponse({"ok": True, "reply": reply, "save": j["result"]["save"]})
+
+
+@app.post("/papers/{jid}/decline")
+def paper_decline(request: Request, jid: str):
+    member, j = own_offer(request, jid)
+    if j:
+        j["result"]["save"] = {"state": "declined"}
+        job_update(jid, result=j["result"])
+        drop_upload(jid)
+    return JSONResponse({"ok": bool(j)})
+
+
+@app.post("/papers/{pid}/share")
+def paper_share(request: Request, pid: str, share: str = Form("0")):
+    member, guest = who(request)
+    with db() as c:
+        n = 0 if guest else c.execute("UPDATE papers SET shared=? WHERE id=? AND owner=?", (int(share == "1"), pid, member)).rowcount
+    return JSONResponse({"ok": bool(n)}, status_code=200 if n else 404)
+
+
+@app.post("/papers/{pid}/remove")
+def paper_remove(request: Request, pid: str):
+    member, guest = who(request)
+    p = None if guest else paper_get(pid, member)
+    if not p or p["owner"] != member:
+        return JSONResponse({"ok": False}, status_code=404)
+    with db() as c:  # from here nobody can reach it, even if a passage lingers in the index for a moment
+        c.execute("DELETE FROM papers WHERE id=?", (pid,))
+    forget_paper(member, pid)  # the file itself stays in the member's own Box, and the page says so
+    event("paper_removed", member, {"id": pid})
+    return JSONResponse({"ok": True})
+
+
+@app.get("/papers/{pid}/file")
+def paper_file(request: Request, pid: str):
+    p = paper_get(pid, who(request)[0])
+    if not p:
+        return PlainTextResponse("That paper does not exist, or it is not shared with you.", status_code=404)
+    st, b = svc.records_file(p["owner"], p["box_id"])
+    if st != 200:
+        return PlainTextResponse("Box did not send the file. Please try again in a minute.", status_code=502)
+    kind = {".pdf": "application/pdf", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".txt": "text/plain; charset=utf-8"}.get(os.path.splitext(p["name"])[1].lower())
+    return Response(b, media_type=kind or "application/octet-stream", headers={"Content-Disposition": "inline" if kind else "attachment", "X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-store"})
+
+
+def family_warning(result):
+    """One person's bad message warns the rest. Not when the family's own paper says this one is right."""
+    seen = [m for m in result.get("memory") or [] if m.get("level") == "danger"]
+    v = result["verdict"]
+    if seen and RANK.get(v.get("level"), 1) < 2 and not (result.get("papers") or {}).get("ok"):
+        v["level"] = "caution"
+        v["reasons"] = [("you were" if seen[0]["who"] == "you" else "someone in your family was") + " sent something very like this before, and it was dangerous"]
 
 
 def _destroy(sprite):
@@ -546,7 +791,7 @@ def read_signs(kind, result, words):
     signs = d.get("signs") if st == 200 and isinstance(d, dict) else None
     if not isinstance(signs, dict):
         return
-    on = [k for k in SIGNS if signs.get(k) is True]
+    on = result["signs"] = [k for k in SIGNS if signs.get(k) is True]
     v = result["verdict"]
     level = max([SIGNS[k][0] for k in on], key=RANK.get, default="clear")
     if "asks_money" in on and ("known_person_new_contact" in on or "threat" in on):
@@ -575,7 +820,7 @@ def memory_lookup(kind, result, member, words=""):
     if member not in MEMBERS:  # a stranger must never learn what the family was sent
         return []
     try:
-        hits = [h for h in svc.recall(list(MEMBERS), memory_text(kind, result, words), top_k=6) if (h.get("score") or 0) > 0.55 and h.get("kind") != "app"]
+        hits = [h for h in svc.recall(list(MEMBERS), memory_text(kind, result, words), top_k=6) if (h.get("score") or 0) > 0.6 and h.get("kind") != "app"]
         # their own past checks in full. Of anyone else's, only that something dangerous like it reached the family, never who or what
         mine = [{"who": "you", "when": h.get("when"), "level": h.get("level"), "text": (h.get("text") or "")[:160]} for h in hits if h.get("owner") == member]
         others = [{"who": "someone in your family", "when": h.get("when"), "level": "danger"} for h in hits if h.get("owner") != member and h.get("level") == "danger"]
@@ -597,7 +842,9 @@ def narrate(kind, result, member):
     v = result.get("verdict", {})
     facts = {"verdict": v.get("level"), "reasons": v.get("reasons"), "kind": KIND_WORDS.get("text" if kind == "email" and not result.get("from_addr") else result.get("kind") or kind, "message"), "asks_for": result.get("asks_for"), "site": result.get("final_host") or result.get("host"),
              "payment": result.get("payment"), "app": result.get("app"), "sender": result.get("from_addr"), "subject": result.get("subject"),
-             "seen_before": result.get("memory"), "details": result.get("details")}
+             "seen_before": result.get("memory"),
+             "matches_own_paper": result["papers"]["title"] if (result.get("papers") or {}).get("ok") else None,
+             "against_own_paper": {"paper": ("the made-up sample policy, not their own: " if result["papers"]["sample"] else "") + result["papers"]["title"], "does_not_match": [{k: r[k] for k in ("label", "said", "real")} for r in result["papers"]["rows"] if not r["ok"]]} if result.get("papers") and not result["papers"]["ok"] else None, "details": result.get("details")}
     st, d = svc.builder("/narrate", {"facts": facts}, timeout=60)
     if st == 200 and d.get("text"):
         return d["text"]
@@ -1716,6 +1963,10 @@ def job_nightly(request: Request):
     with db() as c:
         day = datetime.now(TZ).strftime("%Y-%m-%d")
         rows = [dict(r) for r in c.execute("SELECT kind, owner, COUNT(*) n, AVG(seconds) s FROM jobs WHERE created LIKE ? GROUP BY kind, owner", (day + "%",))]
+    for f in os.listdir(os.path.join(DATA, "uploads")):  # copies of what people sent are not kept
+        p = os.path.join(DATA, "uploads", f)
+        if time.time() - os.path.getmtime(p) > 2 * 86400:
+            os.remove(p)
     report = {"day": day, "jobs": rows, "apps": len(apps), **out}
     try:
         svc.records_upload("son", f"elvin-scorecard-{day}.json", json.dumps(report, indent=1).encode())

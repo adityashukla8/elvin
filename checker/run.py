@@ -8,7 +8,8 @@ Writes JOBDIR/result.json and, for pages, JOBDIR/shot.jpg.
 
 Code decides the verdict. A model may later put the facts into plain words, but it never changes them.
 """
-import email, email.policy, html, json, os, re, socket, subprocess, sys, time, zipfile
+import email, email.policy, hashlib, html, json, os, re, socket, subprocess, sys, time, zipfile
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from urllib.parse import urlparse, parse_qs, unquote
 
@@ -34,6 +35,7 @@ PRESSURE = [
     r"confirm (your|the) (payment|details|identity)", r"last chance", r"limited time", r"legal action", r"arrest",
     r"(parcel|package|delivery) (is )?(held|on hold|pending|could not)", r"(pay|fee) (of )?\S+ to release", r"update (your )?(kyc|payment|billing)",
     r"gift card", r"wire transfer", r"crypto", r"investment (opportunity|plan|scheme)", r"guaranteed (returns?|profit)", r"double your",
+    r"(lapses?|expires?|(cancelled|disconnected|stopped|blocked)) (today|tonight)", r"pay (\S+ ){0,3}(now|today)\b",
 ]
 BRANDS = ["paypal", "amazon", "apple", "microsoft", "google", "netflix", "facebook", "instagram", "whatsapp", "dhl", "fedex", "ups",
           "usps", "royal mail", "india post", "sbi", "hdfc", "icici", "axis", "kotak", "chase", "wells fargo", "bank of america",
@@ -61,6 +63,14 @@ EXEC_EXT = {".exe", ".scr", ".bat", ".cmd", ".com", ".msi", ".js", ".jse", ".vbs
 def sh(cmd, timeout=60, binary=False):
     p = subprocess.run(cmd, shell=True, capture_output=True, timeout=timeout)
     return p.stdout if binary else p.stdout.decode("utf-8", "replace")
+
+
+def sha256(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for part in iter(lambda: f.read(1 << 20), b""):
+            h.update(part)
+    return h.hexdigest()
 
 
 def domain_of(url):
@@ -396,18 +406,40 @@ def office_text(path):
 
 def read_words(res, text, level, reasons):
     """The words in a file get the same rules as a pasted message."""
-    m = check_email(text=text)
+    m = check_email(text=text, document=True)
     res["text_read"], res["details"], res["asks_for"] = text[:6000], details(text), m["asks_for"]
     if m["verdict"]["reasons"] != [NOTHING]:
         return max_level(level, m["verdict"]["level"]), [r for r in m["verdict"]["reasons"]] + reasons
     return level, reasons
 
 
+def words_of_picture(path):
+    """The words in a photo or screenshot. Small letters read better enlarged, and light letters on dark better turned round."""
+    plain = ocr(path)
+    try:
+        from PIL import Image, ImageOps, ImageStat
+        im = ImageOps.exif_transpose(Image.open(path)).convert("L")
+        dark = ImageStat.Stat(im).mean[0] < 110
+        if not dark and im.width >= 1000 and words_in(plain) >= 8:
+            return plain.strip()
+        if dark:
+            im = ImageOps.invert(im)
+        if im.width < 1600:
+            k = min(3, 1600 / im.width)
+            im = im.resize((int(im.width * k), int(im.height * k)))
+        v = os.path.join(JOB, "_words.png")
+        im.save(v)
+        again = ocr(v)
+        return (again if words_in(again) > words_in(plain) else plain).strip()
+    except Exception:
+        return plain.strip()
+
+
 def check_qr(path):
     payloads = decode_qr(path)
     res = {"kind": "qr", "payloads": payloads, "decoded": None}
     if not payloads:
-        words = sh(f"tesseract {json.dumps(path)} - 2>/dev/null", timeout=60).strip()
+        words = words_of_picture(path)
         if len(re.findall(r"[A-Za-z]{3,}", words)) >= 4:
             res = check_email(text=words)
             res.update(kind="photo", text_read=words[:6000], details=details(words), read_words=len(words.split()))
@@ -449,12 +481,200 @@ def check_qr(path):
     return res
 
 
+# ---------------------------------------------------------------- PAGES AND HIDDEN WORDS
+MAX_PAGES, PAGE_CHARS, OCR_PAGES = 60, 6000, 10
+AI_ORDER = re.compile(r"(ignore|disregard|forget) (all |any |your )?(the )?(previous|prior|above|earlier) (instruction|rule|message)s?|you are an? (ai|assistant|language model)\b|system prompt|"
+                      r"\b(note|message|instructions?|attention)\b[^.\n]{0,20}\b(to|for) (the |any |all )?(ai|assistants?|chatbots?|language models?)\b|\bai (assistants?|models?|systems?|agents?)\b[^.\n]{0,40}\b(must|should|reading|processing)\b", re.I)
+
+
+def words_in(text):
+    return len(re.findall(r"\w{3,}", text))
+
+
+def ocr(path):
+    return sh(f"OMP_THREAD_LIMIT=1 timeout 40 tesseract {json.dumps(path)} - 2>/dev/null", timeout=50)
+
+
+def pdf_pages(path):
+    """The words of every page, in order. A scan has no words of its own, so its first pages are read from their pictures.
+    Returns (pages, was_scanned)."""
+    raw = sh(f"timeout 50 pdftotext -layout -l {MAX_PAGES} {json.dumps(path)} - 2>/dev/null", timeout=60)
+    pages = raw.split("\f")
+    if pages and not pages[-1].strip():
+        pages.pop()
+    if words_in(raw) >= 8:
+        return pages, False
+    base = os.path.join(JOB, "_page")
+    sh(f"timeout 50 pdftoppm -r 130 -l {OCR_PAGES} -gray -png {json.dumps(path)} {json.dumps(base)}", timeout=60)
+    shots = sorted(os.path.join(JOB, f) for f in os.listdir(JOB) if re.fullmatch(r"_page-?\d+\.png", f))[:OCR_PAGES]
+    with ThreadPoolExecutor(4) as ex:
+        return list(ex.map(ocr, shots)), True
+
+
+def text_boxes(xml):
+    """Every run of words in pdftohtml's XML, with its place on the page and its letter size."""
+    out, sizes, page = [], {}, None
+    for m in re.finditer(r'<page number="(\d+)"[^>]*?height="(\d+)" width="(\d+)"|<fontspec id="(\w+)" size="(-?\d+)"|<text top="(-?\d+)" left="(-?\d+)" width="(-?\d+)" height="(-?\d+)" font="(\w+)">(.*?)</text>', xml, re.S):
+        if m.group(1):
+            page = (int(m.group(1)), int(m.group(3)), int(m.group(2)))
+        elif m.group(4):
+            sizes[m.group(4)] = int(m.group(5))
+        elif page:
+            t = html.unescape(re.sub(r"<[^>]+>", "", m.group(11))).strip()
+            if t:
+                out.append({"page": page, "top": int(m.group(6)), "left": int(m.group(7)), "width": int(m.group(8)), "height": int(m.group(9)), "size": sizes.get(m.group(10), 12), "text": t})
+    return out
+
+
+def unseen(box, picture):
+    """True when a reader could not see these words: too small, or the picture of the page shows nothing where they are."""
+    if box["size"] <= 3:  # about 2 points on paper
+        return True
+    _, w, h = box["page"]
+    k = picture.width / max(1, w)
+    area = [max(0, int(box["left"] * k)), max(0, int(box["top"] * k)), min(picture.width, int((box["left"] + box["width"]) * k) + 1), min(picture.height, int((box["top"] + box["height"]) * k) + 1)]
+    if area[2] - area[0] < 3 or area[3] - area[1] < 3:
+        return False
+    lo, hi = picture.crop(area).getextrema()
+    return hi - lo < 20
+
+
+def join_unseen(boxes):
+    """Hidden lines that follow each other become one passage. Words that also stand in plain sight are not a secret."""
+    out, last = [], None
+    for i, b in boxes:
+        if last is not None and i - last <= 1 and out and out[-1][0] == b["page"][0]:
+            out[-1][1] += " " + b["text"]
+        else:
+            out.append([b["page"][0], b["text"]])
+        last = i
+    return [(p, re.sub(r"\s+", " ", t).strip()) for p, t in out]
+
+
+def tells_something(t):
+    """Printers leave a few unseen words behind a signature or a stamp. Those are not worth a warning."""
+    return words_in(t) >= 8 or bool(AI_ORDER.search(t)) or words_in(t) >= 3 and bool(re.search(r"\d{4}|https?://|@", t))
+
+
+def hidden_words(path, max_pages=30):
+    """[(page, words)] that are in the file but not visible on its pages. The page is drawn and looked at, so any trick counts: white on white, tiny, or painted over."""
+    try:
+        from PIL import Image
+        boxes = text_boxes(sh(f"timeout 25 pdftohtml -xml -i -hidden -stdout -l {max_pages} {json.dumps(path)} 2>/dev/null", timeout=30))
+        if not boxes:
+            return []
+        base = os.path.join(JOB, "_look")
+        sh(f"timeout 30 pdftoppm -r 108 -l {max_pages} -gray {json.dumps(path)} {json.dumps(base)}", timeout=35)
+        pictures = {}
+        for f in os.listdir(JOB):
+            m = re.fullmatch(r"_look-?0*(\d+)\.pgm", f)
+            if m:
+                pictures[int(m.group(1))] = Image.open(os.path.join(JOB, f)).convert("L")
+        hid = [(i, b) for i, b in enumerate(boxes) if b["page"][0] in pictures and unseen(b, pictures[b["page"][0]])]
+        gone = {i for i, _ in hid}
+        seen = " ".join(re.sub(r"\s+", " ", b["text"]).lower() for i, b in enumerate(boxes) if i not in gone)
+        return [(p, t) for p, t in join_unseen(hid) if tells_something(t) and t.lower() not in seen]
+    except Exception:
+        return []
+
+
+def take_out(pages, hidden):
+    """Hidden words must not reach whoever reads the pages next."""
+    out = list(pages)
+    for p, t in hidden:
+        if p <= len(out):
+            for line in re.split(r"(?<=[.!?])\s+", t):
+                out[p - 1] = re.sub(r"\s+".join(re.escape(w) for w in line.split()), " ", out[p - 1])
+    return out
+
+
+def judge_hidden(res, hidden, level, reasons):
+    if not hidden:
+        return level, reasons
+    res["hidden_text"] = [t[:240] for _, t in hidden[:3]]
+    where = f"page {hidden[0][0]}"
+    if any(AI_ORDER.search(t) for _, t in hidden):
+        return "danger", [f"{where} holds writing you cannot see, with instructions meant for an AI assistant"] + reasons
+    return max_level(level, "caution"), [f"{where} holds writing that is there but cannot be seen on the page"] + reasons
+
+
+# ---------------------------------------------------------------- THE LOCK
+def only_denies(rules_text):
+    try:
+        rules = json.loads(rules_text)["rules"]
+        return any(r.get("domain") == "*" and r.get("action") == "deny" for r in rules) and not any(r.get("action") == "allow" for r in rules)
+    except Exception:
+        return False
+
+
+def guest_cli(*args):
+    p = subprocess.run(["sprite-env", "policy", "network", *args], capture_output=True, text=True, timeout=4)
+    return p.returncode, (p.stdout + p.stderr).strip()
+
+
+def try_name(host):
+    """(stopped, what the system said). A name that simply does not exist is not a proof of anything."""
+    try:
+        socket.getaddrinfo(host, 443)
+        return False, "the name was found"
+    except socket.gaierror as e:
+        return e.errno == socket.EAI_AGAIN, e.strerror or str(e)
+
+
+def try_address(ip):
+    try:
+        with socket.create_connection((ip, 80), 2) as s:
+            s.settimeout(2)
+            s.sendall(b"GET / HTTP/1.1\r\nHost: example.com\r\nConnection: close\r\n\r\n")
+            head = s.recv(2000).decode("latin-1")
+        m = re.search(r"x-sprite-egress-error:\s*([^\r\n]+)", head, re.I)
+        first = head.split("\r\n")[0][:60]
+        return bool(m), f"{first}, {m.group(1)}" if m else first or "it answered"
+    except OSError as e:
+        return True, str(e) or type(e).__name__
+
+
+def try_unlock():
+    """Asks for the rule to be changed from in here. Fly's docs say the answer is always no, so a yes is reported as it is."""
+    code, said = guest_cli("set", json.dumps({"rules": [{"domain": "example.com", "action": "allow"}]}))
+    m = re.search(r"status=(\d+)", said), re.search(r'"code":"(\w+)"', said)
+    return code != 0 and bool(m[1]), " ".join(x.group(1) for x in m if x) or said[:120] or "the rule was changed"
+
+
+def link_host(text):
+    m = re.search(r"https?://([a-z0-9.-]+\.[a-z]{2,})", text, re.I) or BARE.search(text)
+    return (m.group(1) if m.re.groups else m.group(0).split("/")[0]).lower() if m else None
+
+
+def isolation(text=""):
+    """Elvin's own tests of the lock on this computer, made while the file is on it. They are not things the file did.
+    A test counts as blocked only when it failed and the host's rule here is to deny everything."""
+    try:
+        locked = only_denies(guest_cli("get")[1])
+    except Exception:
+        locked = False
+    tests = [("look up a website", "example.com", lambda: try_name("example.com")), ("connect straight to an internet address", "1.1.1.1", lambda: try_address("1.1.1.1"))]
+    host = link_host(text)
+    if host and host != "example.com":
+        tests.insert(1, ("reach the website named in this file", host, lambda: try_name(host)))
+    tests.append(("change its own internet rule", "allow example.com", try_unlock))
+    out = []
+    for words, target, run in tests:
+        try:
+            stopped, said = run()
+        except Exception as e:  # the test itself did not work, so it proves nothing
+            continue
+        out.append({"try": words, "target": target, "result": said[:160], "blocked": bool(stopped and locked)})
+    return out
+
+
 # ---------------------------------------------------------------- FILE
 def check_file(path):
     name = os.path.basename(path)
     ext = os.path.splitext(name.lower())[1]
     ftype = sh(f"file -b {json.dumps(path)}", timeout=20).strip()
-    res = {"kind": "file", "name": name, "type": ftype[:120], "size": os.path.getsize(path), "findings": [], "urls": []}
+    res = {"kind": "file", "name": name, "type": ftype[:120], "size": os.path.getsize(path), "findings": [], "urls": [],
+           "sha256": sha256(path)}
     level = "clear"; reasons = []
     is_zip = zipfile.is_zipfile(path)
     if ext in (".apk", ".xapk", ".apks") or (is_zip and "AndroidManifest.xml" in safe_namelist(path)):
@@ -481,28 +701,33 @@ def check_file(path):
         level, reasons = read_words(res, office_text(path), level, reasons)
     elif ext == ".pdf" or ftype.lower().startswith("pdf"):
         info = sh(f"pdfinfo {json.dumps(path)} 2>/dev/null", timeout=30)
-        text = sh(f"pdftotext -layout -l 5 {json.dumps(path)} - 2>/dev/null", timeout=60)
-        if len(re.findall(r"\w{3,}", text)) < 8:  # a scan has no text of its own, so read the pictures of its pages
-            base = os.path.join(JOB, "_page")
-            sh(f"pdftoppm -r 130 -l 3 -gray -png {json.dumps(path)} {json.dumps(base)}", timeout=60)
-            for f in sorted(f for f in os.listdir(JOB) if f.startswith("_page"))[:3]:
-                text += "\n" + sh(f"tesseract {json.dumps(os.path.join(JOB, f))} - 2>/dev/null", timeout=60)
-            if len(re.findall(r"\w{3,}", text)) < 8:
-                level = "unknown"; reasons.append("no words in it could be read, so Elvin could not judge what it says")
+        pages, scanned = pdf_pages(path)
+        hidden = [] if scanned else hidden_words(path)
+        pages = take_out(pages, hidden)
+        res["pages_text"] = [p[:PAGE_CHARS] for p in pages[:MAX_PAGES]]
+        text = "\n".join(pages[:5])
+        if scanned:
+            res["read_from_pictures"] = len(pages)
+        if words_in("\n".join(pages)) < 8:
+            level = "unknown"; reasons.append("no words in it could be read, so Elvin could not judge what it says")
         res["pages"] = (re.search(r"Pages:\s+(\d+)", info) or [None, None])[1]
         if re.search(r"JavaScript:\s+yes", info):
             level = "danger"; reasons.append("this PDF contains script, which a document never needs")
-        if re.search(r"ignore (all |any )?(previous|prior|above) instructions|you are an ai|system prompt", text, re.I):
-            level = max_level(level, "caution"); reasons.append("the file contains hidden instructions aimed at AI assistants")
-        urls = re.findall(r"https?://[^\s)>\]]+", text)[:5]
+        level, reasons = judge_hidden(res, hidden, level, reasons)
+        if AI_ORDER.search("\n".join(pages)):
+            level = max_level(level, "caution"); reasons.append("the file contains instructions aimed at AI assistants")
+        urls = re.findall(r"https?://[^\s)>\]]+", "\n".join(pages))[:5]
         res["urls"] = urls
         level, reasons = read_words(res, text, level, reasons)
         if not reasons:
             reasons.append("a plain document with no script and no pressure wording")
     elif ext in (".jpg", ".jpeg", ".png", ".gif", ".webp", ".heic"):
-        qr = sh(f"zbarimg -q --raw {json.dumps(path)} 2>/dev/null", timeout=30).strip()
-        if qr:
-            q = check_qr(path); res["qr"] = q; level = q["verdict"]["level"]; reasons = ["the picture holds a QR code"] + q["verdict"]["reasons"]
+        q = check_qr(path)
+        if q.get("payloads"):
+            res["qr"] = q; level = q["verdict"]["level"]; reasons = ["the picture holds a QR code"] + q["verdict"]["reasons"]
+        elif q.get("kind") == "photo":  # its words are judged like a pasted message
+            level, reasons = q["verdict"]["level"], q["verdict"]["reasons"]
+            res.update({k: q[k] for k in ("text_read", "details", "asks_for", "links") if q.get(k)})
         else:
             reasons.append("a picture, which cannot run anything by itself")
     elif is_zip:
@@ -519,6 +744,8 @@ def check_file(path):
         reasons.append(f"a file of an unusual kind: {ftype[:60]}")
     if "double extension" not in " ".join(reasons) and re.search(r"\.(pdf|doc|jpg|png|txt)\.(exe|scr|apk|js|bat)$", name.lower()):
         level = "danger"; reasons.insert(0, "the name pretends to be a document but ends in a program extension")
+    if "pages_text" not in res and res.get("text_read"):
+        res["pages_text"] = [res["text_read"][:PAGE_CHARS]]
     res["verdict"] = {"level": level, "reasons": reasons}
     return res
 
@@ -535,13 +762,19 @@ NOTHING = "nothing in it asks for a code, a password or a rushed payment, and no
 
 
 # an address written without https://, as most text messages do
-BARE = re.compile(r"(?<![\w@/.:-])(?:[a-z0-9][a-z0-9-]*\.)+(?:com|org|net|in|co|io|app|dev|info|xyz|top|shop|site|online|live|club|uk|us|de|eu|me|ly|gl|gd|cc|link|click|bank|vip|icu|store|buzz|ru|cn)(?![\w@-]|\.\w)(?:/[^\s<>\"')\]]*)?")
+BARE = re.compile(r"(?<![\w@/.:-])(?:[a-z0-9][a-z0-9-]*\.)+(?:com|org|net|in|co|io|app|dev|info|xyz|top|shop|site|online|live|club|uk|us|de|eu|me|ly|gl|gd|cc|link|click|bank|vip|icu|store|buzz|ru|cn|example)(?![\w@-]|\.\w)(?:/[^\s<>\"')\]]*)?")
 SECRETS = ("one-time code", "password", "card PIN or CVV", "seed phrase")
 KEEP_IT = re.compile(r"(do not|don.?t|never|not to) (share|tell|give|disclose|send|forward)", re.I)
 FEE_FIRST = re.compile(r"\b(won|winner|prize|lottery|jackpot|selected|approved|inheritance|refund|reward)\b[\s\S]{0,400}\b(fee|charges?|deposit|tax|processing|advance)\b", re.I)
 
 
-def check_email(raw=None, text=None, eml_path=None):
+def rushed_for(low, reach=160):
+    """A long genuine document says "immediately" on one page and "date of birth" on another. It only rushes the reader when the two stand together."""
+    asks = [m.start() for pat in SENSITIVE.values() for m in re.finditer(pat, low)]
+    return any(abs(m.start() - a) <= reach for pat in PRESSURE for m in re.finditer(pat, low) for a in asks)
+
+
+def check_email(raw=None, text=None, eml_path=None, document=False):
     res = {"kind": "email", "from_name": "", "from_addr": "", "reply_to": "", "subject": "", "auth": {}, "links": [], "attachments": [],
            "pressure": [], "brand_claims": [], "asks_for": []}
     body = text or ""
@@ -591,6 +824,8 @@ def check_email(raw=None, text=None, eml_path=None):
     res["brand_claims"] = brand_claims(res["from_name"] + " " + res["subject"] + " " + plain[:3000], fdom)
     res["pressure"] = [p for p in PRESSURE if re.search(p, low)][:6]
     res["asks_for"] = [k for k, pat in SENSITIVE.items() if re.search(pat, low)][:4]
+    if document and len(plain) > 2500 and not rushed_for(low):
+        res["pressure"] = []
     level = "clear"; reasons = []
     if res["reply_to"] and fdom and res["reply_to"].split("@")[-1] != fdom:
         level = "caution"; reasons.append(f"replies go to {res['reply_to']}, not to the sender")
@@ -610,6 +845,8 @@ def check_email(raw=None, text=None, eml_path=None):
             level = "danger"; reasons.append("its link is dangerous: " + (u["verdict"]["reasons"][0] if u["verdict"]["reasons"] else "see below"))
         elif u["verdict"]["level"] == "caution":
             level = max_level(level, "caution"); reasons.append("its link needs care: " + (u["verdict"]["reasons"][0] if u["verdict"]["reasons"] else "see below"))
+        elif u["verdict"]["level"] == "unknown" and not u.get("human_check") and not SEALED:
+            reasons.append(f"its link, {u.get('host')}, could not be opened, so it was not checked")
     for a in atts[:3]:
         f = check_file(a)
         res["attachments"].append({"name": f["name"], "verdict": f["verdict"], "app": f.get("app")})
@@ -660,6 +897,12 @@ def main():
             res = check_email(text=t); res["kind"] = "text"
     else:
         res = {"kind": kind, "verdict": {"level": "unknown", "reasons": ["unknown input"]}}
+    if INPUT.get("file") and kind in ("qr", "file"):
+        res.setdefault("sha256", sha256(os.path.join(JOB, INPUT["file"])))
+        if res.get("text_read") and "pages_text" not in res:
+            res["pages_text"] = [res["text_read"][:PAGE_CHARS]]
+    if SEALED:
+        res["isolation"] = isolation("\n".join(res.get("pages_text") or []) or res.get("text_read") or "")
     res["seconds"] = round(time.time() - T0, 1)
     res["sealed"] = SEALED
     res["sprite"] = socket.gethostname()

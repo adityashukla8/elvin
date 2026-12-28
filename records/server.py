@@ -9,7 +9,7 @@ The hub service serves every folder and can file reports:
 GET  /list                      files in the folder (member) or ?folder=dad (hub)
 GET  /text/<file_id>            extracted text, cached, PDFs through pdftotext
 GET  /file/<file_id>            raw bytes
-POST /upload  {folder, name, content_b64}   hub only, files a report into a member's folder
+POST /upload  {folder, name, content_b64}   hub only, files a paper or report into a member's folder
 GET  /health
 """
 import base64, json, os, subprocess, sys, urllib.request, urllib.error

@@ -2,7 +2,7 @@
 """Create or update the whole Elvin installation on Fly.io Sprites from this repo.
 
 Idempotent. Needs .env (see .example.env) with an organization token. Run:  python3 ops/setup.py [step...]
-Steps: templates, checkers, services, hub, samples, grants, automations, all (default).
+Steps: templates, checkers, services, hub, samples, paper, grants, automations, all (default).
 """
 import io, json, os, sys, tarfile, time
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -192,7 +192,7 @@ def services():
     ids = {"dad": E["BOX_FOLDER_DAD"], "mum": E["BOX_FOLDER_MUM"], "son": E["BOX_FOLDER_SON"]}
     for i, (m, fid) in enumerate(ids.items()):
         S.put_service("hm-records", f"docs-{m}", 8101 + i, shell=f"python3 /home/sprite/records/server.py docs-{m} {8101 + i} {fid}", description=f"{m}'s documents: GET /list, /text/<id>, /file/<id>")
-    S.put_service("hm-records", "records", 8100, shell="python3 /home/sprite/records/server.py records 8100 " + ",".join(f"{m}={v}" for m, v in ids.items()), description="hub access to all folders")
+    S.put_service("hm-records", "records", 8100, shell="python3 /home/sprite/records/server.py records 8100 " + ",".join(f"{m}={v}" for m, v in {**ids, "sample": E.get("BOX_FOLDER_SAMPLE")}.items() if v), description="hub access to all folders")
     S.set_policy("hm-records", S.DENY_ALL)
     print("services done")
 
@@ -201,7 +201,7 @@ def hub():
     H = "hm-hub"
     ensure(H, ["hm-hub"], E.get("HUB_SPEND_LIMIT", "1.50"))
     S.exec(H, "python3 -c 'import fastapi, uvicorn, jinja2, multipart' 2>/dev/null || python3 -m pip install --quiet --user fastapi uvicorn jinja2 python-multipart", timeout_ms=400000)
-    files = {"app.py": "hub/app.py", "services.py": "hub/services.py", "router.py": "hub/router.py", "spritesapi.py": "ops/spritesapi.py", "kit/KIT.md": "kit/KIT.md", "kit/OPEN.md": "kit/OPEN.md"}
+    files = {"app.py": "hub/app.py", "services.py": "hub/services.py", "router.py": "hub/router.py", "papers.py": "hub/papers.py", "spritesapi.py": "ops/spritesapi.py", "kit/KIT.md": "kit/KIT.md", "kit/OPEN.md": "kit/OPEN.md"}
     files.update({f"kit/{f}": f"kit/{f}" for f in KIT})
     for base, _, names in os.walk(os.path.join(ROOT, "hub/static")):
         for n in names:
@@ -224,6 +224,44 @@ def hub():
     S.set_policy(H, [{"domain": "api.sprites.dev", "action": "allow"}, {"domain": "*", "action": "deny"}])
     assert wait_http(S, H, 8080, "/health", tries=40), "hub did not start"
     print("hub up at", pub)
+
+
+def paper():
+    """The made-up policy any visitor may ask about. It goes through the same Box and index steps as a real one."""
+    H, code = "hm-hub", """
+import glob, hashlib, json, os, sys
+for p in glob.glob('/proc/[0-9]*/environ'):  # the settings of the running hub, so no key passes through a command line
+    try:
+        e = dict(x.split('=', 1) for x in open(p).read().split(chr(0)) if '=' in x)
+    except OSError:
+        continue
+    if e.get('HUB_SPRITES_TOKEN') and e.get('HUB_PUBLIC_URL'):
+        os.environ.update(e); break
+import app as A
+pdf = open('/tmp/sample.pdf', 'rb').read()
+sha = hashlib.sha256(pdf).hexdigest()
+with A.db() as c:
+    old = [dict(r) for r in c.execute("SELECT * FROM papers WHERE owner='sample'")]
+if len(old) == 1 and old[0]['sha256'] == sha:
+    print('sample paper unchanged'); sys.exit()
+pages = json.load(open('/tmp/sample.json'))
+facts = A.read_facts('file', {'file': 'policy.pdf'}, pages)
+assert facts and facts['number'] and facts['ends'], facts
+pid, title = A.store_paper('sample', 'policy.pdf', pdf, {'pages': pages, 'facts': facts, 'sha256': sha}, False)
+for o in old:
+    A.forget_paper('sample', o['id'])
+    with A.db() as c:
+        c.execute('DELETE FROM papers WHERE id=?', (o['id'],))
+print('sample paper saved', pid, title)
+"""
+    pdf = os.path.join(ROOT, "samples/meadowlark-policy.pdf")
+    S.write_file("hm-records", "/tmp/sample.pdf", open(pdf, "rb").read())  # the one computer that has the PDF reader
+    pages = S.exec("hm-records", "pdftotext -layout /tmp/sample.pdf -; sudo rm -f /tmp/sample.pdf", timeout_ms=60000)["stdout"].split("\f")[:-1]
+    S.write_file(H, "/tmp/sample.pdf", open(pdf, "rb").read())
+    S.write_file(H, "/tmp/sample.json", json.dumps(pages))
+    S.write_file(H, "/home/sprite/hub/_paper.py", code)
+    r = S.exec(H, "cd /home/sprite/hub && python3 _paper.py; sudo rm -f _paper.py /tmp/sample.*", timeout_ms=170000)
+    print(r["stdout"].strip() or r["stderr"][-600:])
 
 
 def grants():
@@ -249,6 +287,6 @@ if __name__ == "__main__":
     steps = sys.argv[1:] or ["all"]
     for st in steps:
         if st == "all":
-            grants(); templates(); checkers(); services(); hub(); samples(); automations()
+            grants(); templates(); checkers(); services(); hub(); samples(); paper(); automations()
         else:
             globals()[st]()
