@@ -176,8 +176,10 @@ WORKOS_CLIENT_ID = os.environ.get("WORKOS_CLIENT_ID", "")
 
 
 def workos_authorize_url(redirect_uri, challenge, state):
+    # WorkOS remembers the last person on this browser. prompt=login asks for the email every time, so a shared computer
+    # can change accounts. max_age=0 does not do that: it asks the same person for a new code.
     q = urllib.parse.urlencode({"client_id": WORKOS_CLIENT_ID, "redirect_uri": redirect_uri, "response_type": "code", "provider": "authkit",
-                                "code_challenge": challenge, "code_challenge_method": "S256", "state": state})
+                                "code_challenge": challenge, "code_challenge_method": "S256", "state": state, "prompt": "login"})
     return "https://api.workos.com/user_management/authorize?" + q
 
 
