@@ -1,0 +1,520 @@
+#!/usr/bin/env python3
+"""Elf checker. Runs on a throwaway Sprite that holds nothing of the family's.
+
+Usage: python3 run.py JOBDIR
+JOBDIR/input.json: {"kind": "url"|"qr"|"file"|"email"|"text", "url": ..., "text": ..., "file": "name",
+                    "sealed": bool}
+Writes JOBDIR/result.json and, for pages, JOBDIR/shot.jpg.
+
+Code decides the verdict. A model may later put the facts into plain words, but it never changes them.
+"""
+import email, email.policy, json, os, re, socket, subprocess, sys, time, zipfile
+from datetime import datetime, timezone
+from urllib.parse import urlparse, parse_qs, unquote
+
+JOB = sys.argv[1] if len(sys.argv) > 1 else "/home/sprite/job"
+INPUT = json.load(open(os.path.join(JOB, "input.json")))
+SEALED = bool(INPUT.get("sealed"))
+T0 = time.time()
+
+SENSITIVE = {
+    "password": r"pass(word|wd)|passcode|pwd",
+    "card number": r"card.?(no|num|number)|cc.?num|pan\b|cardnumber|credit.?card|debit.?card",
+    "card PIN or CVV": r"\bcvv\b|\bcvc\b|\bpin\b|security.?code|atm.?pin|upi.?pin",
+    "one-time code": r"\botp\b|one.?time|verification.?code|2fa|mfa|auth.?code",
+    "bank login": r"net.?banking|customer.?id|user.?id|login.?id|account.?number|iban|routing|sort.?code",
+    "identity number": r"\bssn\b|social.?security|aadhaar|aadhar|passport|national.?id|tax.?id|\bpan.?card",
+    "date of birth": r"\bdob\b|date.?of.?birth|birth.?date",
+    "seed phrase": r"seed.?phrase|recovery.?phrase|mnemonic|private.?key|wallet.?key",
+}
+PRESSURE = [
+    r"within \d+ ?(hours?|minutes?|days?)", r"immediately", r"urgent", r"act now", r"final (notice|warning|reminder)",
+    r"account (will be|has been) (suspended|locked|closed|blocked|limited|deactivated)", r"verify (your|the) (account|identity|details)",
+    r"you (have|'ve) (won|been selected)", r"claim (your|the) (prize|reward|refund)", r"unusual (activity|sign.?in|login)",
+    r"confirm (your|the) (payment|details|identity)", r"last chance", r"limited time", r"legal action", r"arrest",
+    r"(parcel|package|delivery) (is )?(held|on hold|pending|could not)", r"(pay|fee) (of )?\S+ to release", r"update (your )?(kyc|payment|billing)",
+    r"gift card", r"wire transfer", r"crypto", r"investment (opportunity|plan|scheme)", r"guaranteed (returns?|profit)", r"double your",
+]
+BRANDS = ["paypal", "amazon", "apple", "microsoft", "google", "netflix", "facebook", "instagram", "whatsapp", "dhl", "fedex", "ups",
+          "usps", "royal mail", "india post", "sbi", "hdfc", "icici", "axis", "kotak", "chase", "wells fargo", "bank of america",
+          "citi", "barclays", "hsbc", "lloyds", "natwest", "santander", "revolut", "monzo", "venmo", "zelle", "cash app", "phonepe",
+          "paytm", "gpay", "google pay", "irs", "hmrc", "income tax", "customs", "police", "cbi", "interpol", "medicare", "dmv",
+          "ebay", "etsy", "walmart", "costco", "flipkart", "myntra", "ikea", "coinbase", "binance", "metamask", "steam", "roblox"]
+DANGEROUS_PERMS = {
+    "READ_SMS": "read your text messages, which is how bank codes are stolen",
+    "RECEIVE_SMS": "intercept incoming text messages, including bank codes",
+    "SEND_SMS": "send text messages from your phone, which can cost money",
+    "BIND_ACCESSIBILITY_SERVICE": "control your screen and read what you type in other apps",
+    "SYSTEM_ALERT_WINDOW": "draw fake screens over other apps, such as a fake bank login",
+    "REQUEST_INSTALL_PACKAGES": "install more apps without asking the store",
+    "READ_CONTACTS": "read your contacts, used to target your friends and family",
+    "READ_CALL_LOG": "read your call history",
+    "RECORD_AUDIO": "record audio",
+    "CAMERA": "use the camera",
+    "BIND_DEVICE_ADMIN": "become a device administrator, which makes it hard to remove",
+    "READ_PHONE_STATE": "read your phone number and identity",
+    "ACCESS_FINE_LOCATION": "track your exact location",
+}
+EXEC_EXT = {".exe", ".scr", ".bat", ".cmd", ".com", ".msi", ".js", ".jse", ".vbs", ".vbe", ".wsf", ".ps1", ".hta", ".lnk", ".jar", ".dmg", ".pkg", ".sh", ".iso", ".img", ".html", ".htm", ".svg"}
+
+
+def sh(cmd, timeout=60, binary=False):
+    p = subprocess.run(cmd, shell=True, capture_output=True, timeout=timeout)
+    return p.stdout if binary else p.stdout.decode("utf-8", "replace")
+
+
+def domain_of(url):
+    try:
+        host = urlparse(url).hostname or ""
+    except Exception:
+        return ""
+    return host.lower()
+
+
+def registrable(host):
+    parts = host.split(".")
+    if len(parts) <= 2:
+        return host
+    two = {"co", "com", "org", "net", "gov", "ac", "edu", "nic", "or", "ne"}
+    if parts[-2] in two and len(parts) >= 3:
+        return ".".join(parts[-3:])
+    return ".".join(parts[-2:])
+
+
+def rdap_age_days(host):
+    """Registration age from RDAP. Needs internet. Returns (days, registered_iso) or (None, None)."""
+    if SEALED or not host:
+        return None, None
+    reg = registrable(host)
+    try:
+        out = sh(f"curl -sL -m 12 'https://rdap.org/domain/{reg}' -H 'accept: application/rdap+json'", timeout=20)
+        d = json.loads(out)
+        for ev in d.get("events", []):
+            if ev.get("eventAction") == "registration":
+                dt = datetime.fromisoformat(ev["eventDate"].replace("Z", "+00:00"))
+                return (datetime.now(timezone.utc) - dt).days, ev["eventDate"]
+    except Exception:
+        pass
+    return None, None
+
+
+def brand_claims(text, host):
+    """Brands named in the text whose name is absent from the real domain."""
+    low = (text or "").lower()
+    reg = registrable(host or "")
+    found = []
+    for b in BRANDS:
+        if re.search(r"\b" + re.escape(b) + r"\b", low) and b.replace(" ", "") not in reg.replace("-", "").replace(".", ""):
+            found.append(b)
+    return found[:5]
+
+
+def lookalike(host):
+    """A brand name hidden in the address with swapped characters, or a brand name used by a different site."""
+    if not host:
+        return None
+    reg = registrable(host)
+    flat = reg.replace("-", "").replace(".", "")
+    norm = flat.replace("1", "l").replace("0", "o").replace("3", "e").replace("5", "s").replace("7", "t").replace("rn", "m").replace("vv", "w").replace("|", "l")
+    for b in BRANDS:
+        key = b.replace(" ", "")
+        if len(key) < 4:
+            continue
+        if key in norm and key not in flat:
+            return {"brand": b, "how": "swapped characters"}
+        if key in flat and reg not in (key + ".com", key + ".in", key + ".co.uk", key + ".org", key + ".net", key + ".gov", key + ".co"):
+            return {"brand": b, "how": "name inside another address"}
+    return None
+
+
+def sensitive_fields(fields):
+    """fields: list of dicts with name/placeholder/type/label/autocomplete. Returns list of what the page asks for."""
+    asks = []
+    for f in fields:
+        blob = " ".join(str(f.get(k, "")) for k in ("name", "placeholder", "type", "label", "autocomplete", "id")).lower()
+        if f.get("type") == "password":
+            asks.append("password")
+        for label, pat in SENSITIVE.items():
+            if re.search(pat, blob):
+                asks.append(label)
+    return sorted(set(asks))
+
+
+# ---------------------------------------------------------------- URL
+def check_url(url, screenshot=True):
+    url = url.strip()
+    if not re.match(r"^https?://", url, re.I):
+        url = "http://" + url
+    host = domain_of(url)
+    res = {"kind": "url", "input": url, "host": host, "registrable": registrable(host), "https": url.lower().startswith("https://"),
+           "redirects": [], "final_url": None, "final_host": None, "title": None, "asks_for": [], "forms": 0, "download_offers": [],
+           "brand_claims": [], "domain_age_days": None, "registered": None, "pressure": [], "errors": [], "screenshot": None,
+           "short_link": bool(re.search(r"(bit\.ly|tinyurl|t\.co|goo\.gl|cutt\.ly|rb\.gy|is\.gd|shorturl|rebrand\.ly|tiny\.cc|ow\.ly|buff\.ly)", host))}
+    if SEALED:
+        res["errors"].append("no internet on this computer, page not opened")
+        res["verdict"] = classify_url(res)
+        return res
+    res["domain_age_days"], res["registered"] = rdap_age_days(host)
+    script = r'''
+import json, sys, asyncio
+from playwright.sync_api import sync_playwright
+url, shot = sys.argv[1], sys.argv[2]
+out = {"redirects": [], "errors": [], "forms": [], "downloads": [], "text": "", "title": None, "final_url": None}
+with sync_playwright() as p:
+    b = p.chromium.launch(headless=True, args=["--no-sandbox", "--disable-dev-shm-usage"])
+    ctx = b.new_context(viewport={"width": 430, "height": 860}, device_scale_factor=1, accept_downloads=False,
+                        user_agent="Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0 Mobile Safari/537.36",
+                        locale="en-US")
+    page = ctx.new_page()
+    def on_resp(r):
+        try:
+            if r.request.is_navigation_request() and r.request.frame == page.main_frame and 300 <= r.status < 400:
+                out["redirects"].append({"from": r.url, "to": r.headers.get("location"), "status": r.status})
+        except Exception: pass
+    page.on("response", on_resp)
+    page.on("download", lambda d: out["downloads"].append({"url": d.url, "name": d.suggested_filename}))
+    try:
+        page.goto(url, wait_until="domcontentloaded", timeout=25000)
+        try: page.wait_for_load_state("networkidle", timeout=8000)
+        except Exception: pass
+    except Exception as e:
+        out["errors"].append(str(e)[:200])
+    try:
+        out["final_url"] = page.url; out["title"] = page.title()
+        out["text"] = page.evaluate("() => document.body ? document.body.innerText.slice(0, 6000) : ''")
+        out["forms"] = page.evaluate("""() => Array.from(document.querySelectorAll('input,select,textarea')).map(e => ({
+            name: e.name||'', id: e.id||'', type: e.type||'', placeholder: e.placeholder||'', autocomplete: e.autocomplete||'',
+            label: (e.labels && e.labels[0]) ? e.labels[0].innerText.slice(0,60) : (e.getAttribute('aria-label')||'')}))""")
+        out["links"] = page.evaluate("""() => Array.from(document.querySelectorAll('a[href]')).map(a => a.href).filter(h => /\\.(apk|exe|scr|bat|msi|dmg|zip|rar|7z)(\\?|$)/i.test(h)).slice(0,10)""")
+        page.screenshot(path=shot, type="jpeg", quality=70, full_page=False)
+    except Exception as e:
+        out["errors"].append(str(e)[:200])
+    b.close()
+print(json.dumps(out))
+'''
+    open(os.path.join(JOB, "_pw.py"), "w").write(script)
+    shot = os.path.join(JOB, "shot.jpg")
+    out = sh(f"PATH=$HOME/.local/bin:$PATH python3 {JOB}/_pw.py {json.dumps(url)} {shot}", timeout=90)
+    try:
+        d = json.loads(out.strip().splitlines()[-1])
+    except Exception:
+        res["errors"].append("browser failed: " + out[-300:])
+        res["verdict"] = classify_url(res)
+        return res
+    res["redirects"] = d.get("redirects", [])
+    if d.get("errors") and not d.get("title") and not (d.get("text") or "").strip():
+        res["errors"] += d.get("errors", [])
+        res["final_url"] = None
+        res["final_host"] = host
+        res["lookalike"] = lookalike(host)
+        res["verdict"] = classify_url(res)
+        return res
+    res["final_url"] = d.get("final_url") or url
+    res["final_host"] = domain_of(res["final_url"])
+    res["title"] = (d.get("title") or "")[:140]
+    res["forms"] = len(d.get("forms", []))
+    res["asks_for"] = sensitive_fields(d.get("forms", []))
+    res["download_offers"] = d.get("links", [])
+    res["download_offers"] += [x.get("url") for x in d.get("downloads", [])]
+    text = (d.get("title") or "") + "\n" + (d.get("text") or "")
+    res["brand_claims"] = brand_claims(text, res["final_host"])
+    res["pressure"] = [p for p in PRESSURE if re.search(p, text.lower())][:6]
+    res["errors"] += d.get("errors", [])
+    res["lookalike"] = lookalike(res["final_host"] or host)
+    if os.path.exists(shot) and os.path.getsize(shot) > 0:
+        res["screenshot"] = "shot.jpg"
+    if res["final_host"] and res["final_host"] != host:
+        res["domain_age_days"], res["registered"] = rdap_age_days(res["final_host"])
+    res["verdict"] = classify_url(res)
+    return res
+
+
+def classify_url(r):
+    reasons = []
+    level = "clear"
+    lk = r.get("lookalike")
+    if lk and lk["how"] == "swapped characters":
+        level = "danger"; reasons.append(f"the address imitates {lk['brand']} with swapped characters")
+    elif lk:
+        level = "caution"; reasons.append(f"the address uses the name {lk['brand']} but is not {lk['brand']}'s own site")
+    age = r.get("domain_age_days")
+    asks = r.get("asks_for") or []
+    dl = [u for u in (r.get("download_offers") or []) if re.search(r"\.(apk|exe|scr|bat|msi|dmg)(\?|$)", u, re.I)]
+    if dl:
+        level = "danger"; reasons.append("offers a program file to install")
+    if asks and r.get("brand_claims"):
+        level = "danger"; reasons.append(f"claims to be {r['brand_claims'][0]} but the address is {r.get('final_host') or r.get('host')}, and asks for {', '.join(asks)}")
+    elif asks and age is not None and age < 90:
+        level = "danger"; reasons.append(f"a site registered {age} days ago asks for {', '.join(asks)}")
+    elif asks and not r.get("https"):
+        level = "danger"; reasons.append(f"asks for {', '.join(asks)} over an unencrypted connection")
+    elif asks:
+        level = max_level(level, "caution"); reasons.append(f"asks for {', '.join(asks)}")
+    if r.get("brand_claims") and level == "clear":
+        level = "caution"; reasons.append(f"mentions {r['brand_claims'][0]} but the address is {r.get('final_host') or r.get('host')}")
+    if age is not None and age < 30:
+        level = max_level(level, "caution"); reasons.append(f"the site is only {age} days old")
+    if r.get("pressure"):
+        level = max_level(level, "caution"); reasons.append("uses pressure wording")
+    if len(r.get("redirects") or []) >= 3:
+        level = max_level(level, "caution"); reasons.append(f"bounced through {len(r['redirects'])} addresses")
+    if r.get("short_link"):
+        reasons.append("a shortened link hides where it goes")
+    if not r.get("final_url"):
+        level = max_level(level, "unknown"); reasons.append("the page could not be opened, it may be down or already taken offline")
+    return {"level": level, "reasons": reasons}
+
+
+ORDER = {"clear": 0, "unknown": 1, "caution": 2, "danger": 3}
+def max_level(a, b):
+    return a if ORDER[a] >= ORDER[b] else b
+
+
+# ---------------------------------------------------------------- QR
+def decode_qr(path):
+    """zbarimg on the picture, then on cleaned variants: grey, thresholded, enlarged."""
+    out = sh(f"zbarimg -q --raw {json.dumps(path)} 2>/dev/null", timeout=30)
+    if out.strip():
+        return [p for p in out.split("\n") if p.strip()]
+    try:
+        from PIL import Image, ImageOps
+        im = Image.open(path).convert("L")
+        for i, (scale, thr) in enumerate([(1, 128), (2, 128), (1, 100), (1, 160), (2, None), (0.5, 128)]):
+            w, h = im.size
+            x = im.resize((max(1, int(w * scale)), max(1, int(h * scale))))
+            if thr:
+                x = x.point(lambda p: 255 if p > thr else 0)
+            x = ImageOps.autocontrast(x)
+            v = os.path.join(JOB, f"_qr{i}.png")
+            x.save(v)
+            out = sh(f"zbarimg -q --raw {json.dumps(v)} 2>/dev/null", timeout=30)
+            if out.strip():
+                return [p for p in out.split("\n") if p.strip()]
+    except Exception:
+        pass
+    return []
+
+
+def check_qr(path):
+    payloads = decode_qr(path)
+    res = {"kind": "qr", "payloads": payloads, "decoded": None}
+    if not payloads:
+        res["verdict"] = {"level": "unknown", "reasons": ["no QR code could be read from the picture"]}
+        return res
+    p = payloads[0].strip()
+    res["decoded"] = p[:500]
+    low = p.lower()
+    if low.startswith("upi://"):
+        q = parse_qs(urlparse(p).query)
+        pa = (q.get("pa") or [""])[0]; pn = (q.get("pn") or [""])[0]; am = (q.get("am") or [""])[0]
+        res["payment"] = {"system": "UPI", "payee_id": pa, "payee_name": pn, "amount": am}
+        reasons = [f"this is a request for YOU to pay {pn or pa}" + (f" {am}" if am else "")]
+        reasons.append("you never scan a code or enter a PIN to receive money")
+        res["verdict"] = {"level": "danger" if am else "caution", "reasons": reasons}
+    elif p.startswith("000201"):
+        sysname = "PIX" if "br.gov.bcb.pix" in low else ("SGQR" if "sgqr" in low else "EMV payment")
+        m = re.search(r"54(\d{2})([\d.]+)", p)
+        res["payment"] = {"system": sysname, "amount": m.group(2) if m else ""}
+        res["verdict"] = {"level": "danger" if m else "caution", "reasons": [f"this is a {sysname} payment code: scanning it pays someone, it never brings money in"]}
+    elif re.match(r"^https?://", p, re.I) or re.match(r"^[a-z0-9.-]+\.[a-z]{2,}(/|$)", low):
+        u = check_url(p)
+        res["url"] = u
+        res["verdict"] = {"level": u["verdict"]["level"], "reasons": ["the code opens a web page"] + u["verdict"]["reasons"]}
+    elif low.startswith("wifi:"):
+        res["verdict"] = {"level": "caution", "reasons": ["this code joins a Wi-Fi network"]}
+    elif low.startswith(("mailto:", "tel:", "sms:", "smsto:")):
+        res["verdict"] = {"level": "caution", "reasons": ["this code starts a message or call to " + p.split(":", 1)[1][:60]]}
+    elif "whatsapp.com" in low or low.startswith("otpauth"):
+        res["verdict"] = {"level": "danger", "reasons": ["this code links an account or device to someone else"]}
+    else:
+        res["verdict"] = {"level": "clear", "reasons": ["the code only holds text: " + p[:80]]}
+    return res
+
+
+# ---------------------------------------------------------------- FILE
+def check_file(path):
+    name = os.path.basename(path)
+    ext = os.path.splitext(name.lower())[1]
+    ftype = sh(f"file -b {json.dumps(path)}", timeout=20).strip()
+    res = {"kind": "file", "name": name, "type": ftype[:120], "size": os.path.getsize(path), "findings": [], "urls": []}
+    level = "clear"; reasons = []
+    is_zip = zipfile.is_zipfile(path)
+    if ext in (".apk", ".xapk", ".apks") or (is_zip and "AndroidManifest.xml" in safe_namelist(path)):
+        try:
+            from pyaxmlparser import APK
+            a = APK(path)
+            perms = [p.split(".")[-1] for p in a.get_permissions()]
+            bad = {p: DANGEROUS_PERMS[p] for p in perms if p in DANGEROUS_PERMS}
+            res["app"] = {"package": a.package, "name": a.application, "version": a.version_name, "permissions": perms[:40], "dangerous": bad}
+            level = "danger"
+            reasons.append("this is an Android app file sent outside the app store")
+            for p, why in list(bad.items())[:3]:
+                reasons.append(f"it asks to {why}")
+        except Exception as e:
+            level = "danger"; reasons.append("this is an Android app file sent outside the app store"); res["findings"].append("manifest unreadable: " + str(e)[:80])
+    elif ext in EXEC_EXT or "executable" in ftype.lower() or "script" in ftype.lower():
+        level = "danger"; reasons.append(f"this is a program file ({ext or ftype[:30]}), not a document")
+    elif ext in (".docx", ".xlsx", ".pptx", ".docm", ".xlsm", ".pptm") and is_zip:
+        names = safe_namelist(path)
+        if any("vbaProject" in n for n in names):
+            level = "danger"; reasons.append("this office document contains macros, which run code when opened")
+        else:
+            reasons.append("an office document with no macros")
+        text = ""
+    elif ext == ".pdf" or ftype.lower().startswith("pdf"):
+        info = sh(f"pdfinfo {json.dumps(path)} 2>/dev/null", timeout=30)
+        text = sh(f"pdftotext -l 5 {json.dumps(path)} - 2>/dev/null", timeout=60)
+        res["pages"] = (re.search(r"Pages:\s+(\d+)", info) or [None, None])[1]
+        if re.search(r"JavaScript:\s+yes", info):
+            level = "danger"; reasons.append("this PDF contains script, which a document never needs")
+        if re.search(r"ignore (all |any )?(previous|prior|above) instructions|you are an ai|system prompt", text, re.I):
+            level = max_level(level, "caution"); reasons.append("the file contains hidden instructions aimed at AI assistants")
+        urls = re.findall(r"https?://[^\s)>\]]+", text)[:5]
+        res["urls"] = urls
+        pr = [p for p in PRESSURE if re.search(p, text.lower())][:4]
+        if pr:
+            level = max_level(level, "caution"); reasons.append("uses pressure wording")
+        asks = [k for k, pat in SENSITIVE.items() if re.search(pat, text.lower())]
+        if asks:
+            level = max_level(level, "caution"); reasons.append(f"asks for {', '.join(asks[:3])}")
+        if not reasons:
+            reasons.append("a plain document with no script and no pressure wording")
+    elif ext in (".jpg", ".jpeg", ".png", ".gif", ".webp", ".heic"):
+        qr = sh(f"zbarimg -q --raw {json.dumps(path)} 2>/dev/null", timeout=30).strip()
+        if qr:
+            q = check_qr(path); res["qr"] = q; level = q["verdict"]["level"]; reasons = ["the picture holds a QR code"] + q["verdict"]["reasons"]
+        else:
+            reasons.append("a picture, which cannot run anything by itself")
+    elif is_zip:
+        names = safe_namelist(path)
+        inner = [n for n in names if os.path.splitext(n.lower())[1] in EXEC_EXT | {".apk"}]
+        if inner:
+            level = "danger"; reasons.append(f"the archive hides a program file: {inner[0]}")
+        else:
+            level = "caution"; reasons.append(f"an archive with {len(names)} files inside")
+    else:
+        reasons.append(f"file type: {ftype[:60]}")
+    if "double extension" not in " ".join(reasons) and re.search(r"\.(pdf|doc|jpg|png|txt)\.(exe|scr|apk|js|bat)$", name.lower()):
+        level = "danger"; reasons.insert(0, "the name pretends to be a document but ends in a program extension")
+    res["verdict"] = {"level": level, "reasons": reasons}
+    return res
+
+
+def safe_namelist(path):
+    try:
+        return zipfile.ZipFile(path).namelist()
+    except Exception:
+        return []
+
+
+# ---------------------------------------------------------------- EMAIL
+def check_email(raw=None, text=None, eml_path=None):
+    res = {"kind": "email", "from_name": "", "from_addr": "", "reply_to": "", "subject": "", "auth": {}, "links": [], "attachments": [],
+           "pressure": [], "brand_claims": [], "asks_for": []}
+    body = text or ""
+    atts = []
+    if eml_path or raw:
+        msg = email.message_from_bytes(open(eml_path, "rb").read() if eml_path else raw.encode(), policy=email.policy.default)
+        res["subject"] = str(msg.get("subject", ""))[:140]
+        fr = email.utils.parseaddr(str(msg.get("from", "")))
+        res["from_name"], res["from_addr"] = fr[0], fr[1].lower()
+        res["reply_to"] = email.utils.parseaddr(str(msg.get("reply-to", "")))[1].lower()
+        ar = str(msg.get("authentication-results", ""))
+        for k in ("spf", "dkim", "dmarc"):
+            m = re.search(k + r"=(pass|fail|softfail|none|neutral|permerror|temperror)", ar, re.I)
+            if m: res["auth"][k] = m.group(1).lower()
+        parts = []
+        for part in msg.walk():
+            ct = part.get_content_type()
+            fn = part.get_filename()
+            if fn:
+                p = os.path.join(JOB, "att_" + re.sub(r"[^A-Za-z0-9._-]", "_", fn))
+                try:
+                    open(p, "wb").write(part.get_payload(decode=True) or b""); atts.append(p)
+                except Exception: pass
+            elif ct in ("text/plain", "text/html"):
+                try:
+                    parts.append(part.get_content())
+                except Exception: pass
+        body = "\n".join(parts)
+    html_links = re.findall(r'href=["\']?(https?://[^"\'\s>]+)', body, re.I)
+    plain_links = re.findall(r"https?://[^\s<>\"')\]]+", re.sub(r"<(?![\w.+-]+@)[^>]+>", " ", body))
+    links = []
+    for l in html_links + plain_links:
+        l = l.rstrip(".,;")
+        if l not in links and "unsubscribe" not in l.lower():
+            links.append(l)
+    if not res["from_addr"]:
+        m = re.search(r"from:[ \t]*(?:\"?([^\"<\n]*?)\"?[ \t]*)?<?([\w.+-]+@[\w.-]+\.\w+)>?", body, re.I)
+        if m: res["from_name"], res["from_addr"] = (m.group(1) or "").strip(), m.group(2).lower()
+        m = re.search(r"reply-to:[ \t]*(?:[^<\n]*)<?([\w.+-]+@[\w.-]+\.\w+)>?", body, re.I)
+        if m: res["reply_to"] = m.group(1).lower()
+        m = re.search(r"subject:[ \t]*([^\n]{1,140})", body, re.I)
+        if m: res["subject"] = m.group(1).strip()
+    plain = re.sub(r"<(?![\w.+-]+@)[^>]+>", " ", body)
+    low = plain.lower()
+    fdom = res["from_addr"].split("@")[-1] if res["from_addr"] else ""
+    res["brand_claims"] = brand_claims(res["from_name"] + " " + res["subject"] + " " + plain[:3000], fdom)
+    res["pressure"] = [p for p in PRESSURE if re.search(p, low)][:6]
+    res["asks_for"] = [k for k, pat in SENSITIVE.items() if re.search(pat, low)][:4]
+    level = "clear"; reasons = []
+    if res["reply_to"] and fdom and res["reply_to"].split("@")[-1] != fdom:
+        level = "caution"; reasons.append(f"replies go to {res['reply_to']}, not to the sender")
+    if any(v in ("fail", "softfail") for v in res["auth"].values()):
+        level = "caution"; reasons.append("the mail failed the sender's authentication checks")
+    if res["brand_claims"]:
+        level = max_level(level, "caution"); reasons.append(f"says it is {res['brand_claims'][0]} but was sent from {fdom or 'an unknown address'}")
+    for l in links[:3]:
+        u = check_url(l, screenshot=not res.get("links"))
+        res["links"].append({"url": l, "final_host": u.get("final_host"), "verdict": u["verdict"], "screenshot": u.get("screenshot"), "age_days": u.get("domain_age_days")})
+        if u["verdict"]["level"] == "danger":
+            level = "danger"; reasons.append("its link is dangerous: " + (u["verdict"]["reasons"][0] if u["verdict"]["reasons"] else "see below"))
+        elif u["verdict"]["level"] == "caution":
+            level = max_level(level, "caution"); reasons.append("its link needs care: " + (u["verdict"]["reasons"][0] if u["verdict"]["reasons"] else "see below"))
+    for a in atts[:3]:
+        f = check_file(a)
+        res["attachments"].append({"name": f["name"], "verdict": f["verdict"], "app": f.get("app")})
+        if f["verdict"]["level"] == "danger":
+            level = "danger"; reasons.append(f"attachment {f['name']}: {f['verdict']['reasons'][0]}")
+    if res["pressure"] and res["asks_for"]:
+        level = max_level(level, "caution"); reasons.append(f"pressures you and asks for {', '.join(res['asks_for'][:2])}")
+    elif res["pressure"]:
+        level = max_level(level, "caution"); reasons.append("uses pressure wording")
+    if not reasons:
+        reasons.append("nothing suspicious found in the sender, links or attachments")
+    res["verdict"] = {"level": level, "reasons": reasons}
+    return res
+
+
+# ---------------------------------------------------------------- MAIN
+def main():
+    kind = INPUT.get("kind")
+    if kind == "url":
+        res = check_url(INPUT["url"])
+    elif kind == "qr":
+        res = check_qr(os.path.join(JOB, INPUT["file"]))
+    elif kind == "file":
+        res = check_file(os.path.join(JOB, INPUT["file"]))
+    elif kind == "email":
+        if INPUT.get("file"):
+            res = check_email(eml_path=os.path.join(JOB, INPUT["file"]))
+        else:
+            res = check_email(text=INPUT.get("text", ""))
+    elif kind == "text":
+        t = INPUT.get("text", "")
+        urls = re.findall(r"https?://[^\s<>\"')\]]+|(?:www\.)[^\s<>\"')\]]+", t)
+        if urls:
+            res = check_email(text=t); res["kind"] = "text"
+        else:
+            res = check_email(text=t); res["kind"] = "text"
+    else:
+        res = {"kind": kind, "verdict": {"level": "unknown", "reasons": ["unknown input"]}}
+    res["seconds"] = round(time.time() - T0, 1)
+    res["sealed"] = SEALED
+    res["sprite"] = socket.gethostname()
+    json.dump(res, open(os.path.join(JOB, "result.json"), "w"))
+    print(json.dumps(res)[:3000])
+
+
+if __name__ == "__main__":
+    main()

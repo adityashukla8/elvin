@@ -1,0 +1,24 @@
+{% extends "base.html" %}{% block title %}{{ app.title }} · Elf{% endblock %}{% block body %}
+<section class="card"><h1>{{ app.title }}</h1><p class="sub">{{ app.description }}</p>
+<div class="row"><a class="btn primary" href="/a/{{ app.slug }}/">Open the app</a></div></section>
+<section class="card"><h2>Change something</h2>
+<form method="post" action="/apps/{{ app.slug }}/change" class="heyform"><label for="chg">Say what should be different</label><textarea id="chg" name="text" rows="2" placeholder="Make the text bigger and add who paid"></textarea>
+<div class="row"><button type="button" class="btn mic" id="mic" data-target="chg"><span>Speak</span></button><button class="btn primary" type="submit">Try it on a copy</button></div></form>
+{% if changes %}<ul class="list">{% for c in changes %}<li><a href="/apps/{{ app.slug }}/change/{{ c.id }}"><span class="pill {{ 'clear' if c.status=='kept' else ('caution' if c.status in ('ready','building') else 'unknown') }}">{{ c.status }}</span> {{ c.request[:80] }} <span class="muted">{{ c.created[:16].replace('T',' ') }}</span></a></li>{% endfor %}</ul>{% endif %}</section>
+<section class="card"><h2>Undo</h2><div class="row">
+<form method="post" action="/apps/{{ app.slug }}/undo"><input type="hidden" name="how" value="last"><button class="btn" type="submit">Undo the last change</button></form>
+<form method="post" action="/apps/{{ app.slug }}/undo" onsubmit="return confirm('Put the whole app, data included, back to last night?')"><input type="hidden" name="how" value="yesterday"><button class="btn" type="submit">Back to last night</button></form></div>
+<p class="muted">Current version: {{ app.current }}. Nightly copies: {{ facts.checkpoints|join(', ') if facts.checkpoints else 'none yet' }}.</p></section>
+<section class="card" id="perm"><h2>What this app can and cannot do</h2>
+<ul class="facts">
+<li>It runs on its own computer, <code>{{ facts.sprite }}</code>{% if facts.status %} ({{ facts.status }}){% endif %}.</li>
+<li>Internet: {% if facts.policy and facts.policy.rules %}blocked by the host for every address{% else %}not restricted{% endif %}.</li>
+<li>Documents: {% if 'hm-docs-' ~ app.owner in (facts.labels or []) and app.needs_docs %}may read {{ MEMBERS[app.owner].name }}'s own folder only{% else %}none{% endif %}.</li>
+<li>Who can open it: {{ MEMBERS[app.owner].name if app.owner in MEMBERS else 'the guest who made it' }} and the family admin, through this page.</li>
+<li>Labels the host sees: {{ facts.labels|join(', ') }}.</li>
+{% if facts.spend %}<li>Spend this month: {{ facts.spend }}</li>{% endif %}
+</ul>
+<div class="row"><button class="btn" id="nettest" data-slug="{{ app.slug }}">Try to reach the internet from the app</button><span class="hint" id="netout"></span></div>
+<p class="muted">The card is built from the host's own settings, not from a description.</p></section>
+{% if me.admin %}<section class="card"><h2>Hand it on</h2><form method="post" action="/apps/{{ app.slug }}/handon" class="row"><label for="to">Give a copy, without the data, to</label><select id="to" name="to">{% for k, m in MEMBERS.items() %}<option value="{{ k }}">{{ m.name }}</option>{% endfor %}</select><button class="btn" type="submit">Copy</button></form></section>{% endif %}
+{% endblock %}
