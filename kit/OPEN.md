@@ -79,7 +79,7 @@ lib/panorama.js: Panorama(element, {sections: [{name, sky, ground}], places: [{s
 lib/play.js: const box = Play(element, {...d, title, best}, {onScore: n => {}, onError: message => {}}) runs an "@play", or code you write, in a frame of its own that cannot reach the app. box.close(). On an error, once, ask again with the code and the message in the prompt.
 
 ## Other files, by relative path only
-- lib/fonts.css has "Brygada 1918" (display serif) and "Onest" (text), already in elvin.css.
+- lib/fonts.css has "Fraunces" (display serif) and "Onest" (text), already in elvin.css.
 - Plain three.js: `import * as THREE from "three"`, with "three/addons/controls/OrbitControls.js" and PointerLockControls.js.
 - lib/d3.min.js (d3, with geo projections), lib/topojson-client.min.js (topojson), lib/countries-110m.json (world countries TopoJSON: fetch("lib/countries-110m.json"), topojson.feature(w, w.objects.countries), names in properties.name).
 - lib/leaflet.js and lib/leaflet.css (maps). Tiles: L.tileLayer with a createTile or a getTileUrl that returns Elvin.media("https://tile.openstreetmap.org/z/x/y.png"), attribution "© OpenStreetMap contributors". Use L.circleMarker or L.divIcon, the default marker pictures are not there.

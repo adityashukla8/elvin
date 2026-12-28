@@ -4,7 +4,7 @@
    Every colour, line and corner is a token, so an app changes its look by setting tokens, not by rewriting parts. */
 @import url("fonts.css");
 :root{--ink:#14302b;--soft:#4b625c;--paper:#fffaf0;--ground:#f6eedd;--line:#14302b;--accent:#0e6450;--on-accent:#fffaf0;--warm:#d9694a;--sun:#f3b843;--sky-1:#bfe1ea;--sky-2:#e6efe2;--sky-3:#fbdcb8;
---display:"Brygada 1918",Georgia,serif;--text:Onest,system-ui,sans-serif;--r:14px;--s:clamp(16px,4vw,28px);--shade:0 2px 0 var(--line);--edge:var(--line);--lw:2px;--br:99px;--rs:22px;--big:clamp(34px,8vw,68px);--mid:clamp(25px,5vw,38px);--body:17px}
+--display:"Fraunces",Georgia,serif;--text:Onest,system-ui,sans-serif;--r:14px;--s:clamp(16px,4vw,28px);--shade:0 2px 0 var(--line);--edge:var(--line);--lw:2px;--br:99px;--rs:22px;--big:clamp(34px,8vw,68px);--mid:clamp(25px,5vw,38px);--body:17px}
 [data-style=atlas]{--ink:#1c2321;--soft:#59625f;--paper:#fffefb;--ground:#f4f2ec;--line:#cfccc1;--edge:#7f8781;--accent:#1f4d47;--on-accent:#fffefb;--warm:#8f4530;--sun:#d9b566;--sky-1:#dde6e6;--sky-2:#ecece4;--sky-3:#f4efe3;--r:4px;--shade:none;--lw:1px;--br:4px;--rs:6px;--big:clamp(32px,5vw,56px);--mid:clamp(23px,3vw,30px)}
 [data-style=studio]{--ink:#16201e;--soft:#56625f;--paper:#ffffff;--ground:#f2f5f4;--line:#d0d8d5;--edge:#77837f;--accent:#0e6450;--on-accent:#ffffff;--warm:#a8442a;--sun:#e2b04a;--sky-1:#e3ecec;--sky-2:#edf2f0;--sky-3:#f2f5f4;--display:var(--text);--r:8px;--shade:none;--lw:1px;--br:8px;--rs:12px;--big:clamp(26px,3.4vw,36px);--mid:clamp(20px,2.4vw,25px);--body:16px}
 [data-text=large]{--body:20px}

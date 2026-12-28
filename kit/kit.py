@@ -604,11 +604,11 @@ class Ctx:
 
 
 CSS = """
-@font-face{font-family:"Brygada 1918";src:url(/static/fonts/brygada-latin.woff2) format("woff2");font-weight:400 700;font-display:swap}
-@font-face{font-family:"Brygada 1918";src:url(/static/fonts/brygada-latin-ext.woff2) format("woff2");font-weight:400 700;font-display:swap;unicode-range:U+0100-02BA,U+20A0-20AB,U+20AD-20C0}
+@font-face{font-family:"Fraunces";src:url(/static/fonts/fraunces-latin.woff2) format("woff2");font-weight:400 700;font-display:swap}
+@font-face{font-family:"Fraunces";src:url(/static/fonts/fraunces-latin-ext.woff2) format("woff2");font-weight:400 700;font-display:swap;unicode-range:U+0100-02BA,U+20A0-20AB,U+20AD-20C0}
 @font-face{font-family:"Onest";src:url(/static/fonts/onest-latin.woff2) format("woff2");font-weight:400 700;font-display:swap}
 @font-face{font-family:"Onest";src:url(/static/fonts/onest-latin-ext.woff2) format("woff2");font-weight:400 700;font-display:swap;unicode-range:U+0100-02BA,U+20A0-20AB,U+20AD-20C0}
-:root{--display:"Brygada 1918",ui-serif,Georgia,serif;--body:"Onest",ui-sans-serif,system-ui,sans-serif;--ink:#14302b;--soft:#4c635d;--line:#dbe5e1;--paper:#fff;--ground:#f6f9f8;
+:root{--display:"Fraunces",ui-serif,Georgia,serif;--body:"Onest",ui-sans-serif,system-ui,sans-serif;--ink:#14302b;--soft:#4c635d;--line:#dbe5e1;--paper:#fff;--ground:#f6f9f8;
 --late:#a3231b;--late-bg:#fff0ed;--soon:#7c4a00;--soon-bg:#fff3d3;--ok:#1d6344;--ok-bg:#e6f6ed;--r:22px;--lift:0 1px 2px rgb(10 48 41/.05),0 14px 30px -22px rgb(10 48 41/.35)}
 *{box-sizing:border-box}html,body{overflow-x:clip}body{margin:0;font:400 17px/1.5 var(--body);background:var(--ground);color:var(--ink);-webkit-text-size-adjust:100%}
 h1,h2,h3{font-family:var(--display);font-weight:500;line-height:1.12;margin:0;text-wrap:balance;overflow-wrap:break-word;min-width:0}p{margin:0}
