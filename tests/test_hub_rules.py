@@ -54,6 +54,13 @@ class Route(unittest.TestCase):
         self.assertEqual(self.do("is this safe? example.com/pay"), {"do": "check", "kind": "url", "text": "example.com/pay"})
         self.assertEqual(self.do("what is this bill", "bill.pdf")["kind"], "file")
 
+    def test_questions_are_answered_and_help_requests_are_not_offers(self):
+        for q in ("So can I put my password there?", "My mother keeps getting calls saying her parcel is held. What should she do?"):
+            self.assertTrue(self.do(q).get("talk"), q)
+        r = self.do("Hi Mum, I dropped my phone, this is my new number 98000 00010. I need to pay a bill today, can you transfer 45,000 to my friend and I will pay you back tomorrow")
+        self.assertEqual(r["do"], "check")
+        self.assertEqual(self.do("pay 50,000 a year for 15 years and get back 12 lakh")["do"], "offer")
+
     def test_check_addresses(self):
         for path in ("/add/feedings", "/feedings/add", "/feedings", "/t/feedings/add"):
             self.assertEqual(router.check_path(path, ["feedings", "dogs"]), "/t/feedings/add")

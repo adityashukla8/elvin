@@ -1,4 +1,4 @@
-/* Pixie illustrations: soft skies, flat warm colour printed slightly off its dark ink line. Everything is drawn in a 100 by 100 box.
+/* Elvin illustrations: soft skies, flat warm colour printed slightly off its dark ink line. Everything is drawn in a 100 by 100 box.
    Illo.draw(ctx, name, x, y, size, {color, t, flip, turn})   x,y is the middle of the feet, size is the height in pixels
    Illo.sky(ctx, w, h, {sky, ground, t, seed, horizon})        Illo.names lists every drawing */
 (function(root){

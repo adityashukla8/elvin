@@ -1,6 +1,6 @@
-# Pixie
+# Elvin
 
-**My mum, my dad and I each say "Hey Pixie" to the same page. Anything a stranger sends us is opened on a throwaway computer that holds nothing of ours. Any small app we ask for runs on its own computer with the internet switched off.**
+**My mum, my dad and I each say "Hey Elvin" to the same page. Anything a stranger sends us is opened on a throwaway computer that holds nothing of ours. Any small app we ask for runs on its own computer with the internet switched off.**
 
 Built for [Fly.io Hack-mas 2026](https://fly.io/hackmas/) on Sprites 2, by one person, for one family.
 
@@ -8,9 +8,9 @@ Built for [Fly.io Hack-mas 2026](https://fly.io/hackmas/) on Sprites 2, by one p
 - Video: coming
 - Numbers: see [Numbers](#numbers) below, measured on our own accounts
 
-## Two things Pixie does
+## Two things Elvin does
 
-**Hey Pixie, is this legit?** Paste a link, a message, or attach a picture of a QR code, a file, or a forwarded email.
+**Hey Elvin, is this legit?** Paste a link, a message, or attach a picture of a QR code, a file, or a forwarded email.
 
 | You send | What happens on a fresh Sprite | What you hear |
 | --- | --- | --- |
@@ -22,7 +22,7 @@ Built for [Fly.io Hack-mas 2026](https://fly.io/hackmas/) on Sprites 2, by one p
 
 Code decides the verdict from what it saw. The model only puts the facts into two spoken sentences, and when the model is unavailable the facts are read out as they are. The Sprite is destroyed as soon as the answer is ready.
 
-**Hey Pixie, make me an app.** "A list of where all our accounts and policies are, and who to call." Two minutes later it exists on its own Sprite, forked from a template, with the host blocking every outbound address. Changes are tried on a fork of the live app with its data, shown beside the current one, and kept only on a yes. Undo puts the last version back. "Back to last night" restores the nightly checkpoint.
+**Hey Elvin, make me an app.** "A list of where all our accounts and policies are, and who to call." Two minutes later it exists on its own Sprite, forked from a template, with the host blocking every outbound address. Changes are tried on a fork of the live app with its data, shown beside the current one, and kept only on a yes. Undo puts the last version back. "Back to last night" restores the nightly checkpoint.
 
 ## Why this needs Sprites
 
@@ -73,7 +73,7 @@ Measured on our own accounts. Updated daily until the deadline.
 ## What it does not do
 
 - A forwarded email loses its original routing headers, so sender authentication is only checked when the message is forwarded as an attachment.
-- Pixie never calls anything safe. It says "nothing suspicious found" and lists what it checked.
+- Elvin never calls anything safe. It says "nothing suspicious found" and lists what it checked.
 - Payment QR codes are read in UPI and EMV formats. Others are shown as text.
 - Sprites run in Virginia, so pages feel slower from far away.
 - Generated apps are small: one page, one or two tables, no internet.

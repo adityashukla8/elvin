@@ -1,4 +1,4 @@
-{% extends "base.html" %}{% block title %}{{ app.title }} · Pixie{% endblock %}{% block body %}
+{% extends "base.html" %}{% block title %}{{ app.title }} · Elvin{% endblock %}{% block body %}
 <section class="card"><h1>{{ app.title }}</h1><p class="sub">{{ app.description }}</p>
 {% if note %}<p role="status" class="flash {{ note[0] }}">{{ note[1] }}</p>{% endif %}<div class="row"><a class="btn primary" href="/a/{{ app.slug }}/">Open the app</a></div></section>
 <section class="card"><h2>Change something</h2>
@@ -15,11 +15,12 @@
 {% set open_to = (facts.policy.rules if facts.policy else [])|selectattr('action','equalto','allow')|map(attribute='domain')|list %}
 <li>Internet: {% if not facts.policy or not facts.policy.rules %}not restricted{% elif open_to %}only {{ open_to|join(', ') }}. The host blocks every other address{% else %}blocked by the host for every address{% endif %}.</li>
 <li>Documents: {% if 'hm-docs-' ~ app.owner in (facts.labels or []) and app.needs_docs %}may read {{ MEMBERS[app.owner].name }}'s own folder only{% else %}none{% endif %}.</li>
-<li>Who can open it: {{ MEMBERS[app.owner].name if app.owner in MEMBERS else 'the guest who made it' }} and the family admin, through this page.</li>
+<li>Who can open it: {% if app.owner not in MEMBERS %}anyone with its address, and only the browser that made it can change it{% elif MEMBERS[app.owner].admin %}only {{ MEMBERS[app.owner].name }}{% else %}{{ MEMBERS[app.owner].name }} and the family admin{% endif %}.</li>
 <li>Labels the host sees: {{ facts.labels|join(', ') }}.</li>
-{% if facts.spend %}<li>Spend this month: {{ facts.spend }}</li>{% endif %}
+{% if facts.spend %}<li>Spending: the host stops it at {{ facts.spend }} a month.</li>{% endif %}
 </ul>
-<div class="row"><button class="btn" id="nettest" data-slug="{{ app.slug }}">Try to reach the internet from the app</button><span class="hint" id="netout"></span></div>
+<div class="row"><button class="btn" id="nettest" data-slug="{{ app.slug }}">Try to reach another site from the app</button><span class="hint" id="netout"></span></div>
 <p class="muted">The card is built from the host's own settings, not from a description.</p></section>
+<section class="card"><h2>Delete this app</h2><p>The app, everything saved in it and its computer are removed. This cannot be undone.</p><form method="post" action="/apps/{{ app.slug }}/delete"><label class="tick"><input type="checkbox" name="sure" value="yes" required> Yes, delete {{ app.title }} and its data</label><div class="row"><button class="btn danger" type="submit">Delete</button></div></form></section>
 {% if me.admin %}<section class="card"><h2>Hand it on</h2><form method="post" action="/apps/{{ app.slug }}/handon" class="row"><label for="to">Give a copy, without the data, to</label><select id="to" name="to">{% for k, m in MEMBERS.items() %}<option value="{{ k }}">{{ m.name }}</option>{% endfor %}</select><button class="btn" type="submit">Copy</button></form></section>{% endif %}
 {% endblock %}

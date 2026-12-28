@@ -63,11 +63,50 @@ class Email(unittest.TestCase):
 
 
 class Payments(unittest.TestCase):
-    def test_upi_code_with_amount_is_danger(self):
+    def test_a_shop_code_is_named_and_a_false_promise_is_danger(self):
+        checker.decode_qr = lambda path: ["upi://pay?pa=x@bank&pn=Someone&am=2500&tn=claim%20refund"]
+        self.assertEqual(checker.check_qr("ignored")["verdict"]["level"], "danger")
         checker.decode_qr = lambda path: ["upi://pay?pa=x@bank&pn=Someone&am=2500"]
         r = checker.check_qr("ignored")
-        self.assertEqual(r["verdict"]["level"], "danger")
+        self.assertEqual(r["verdict"]["level"], "caution")
         self.assertEqual(r["payment"]["amount"], "2500")
+
+
+class Wording(unittest.TestCase):
+    def level(self, text):
+        return checker.check_email(text=text)["verdict"]["level"]
+
+    def test_a_request_for_a_code_is_never_clear(self):
+        self.assertNotEqual(self.level("प्रिय ग्राहक, अभी अपना OTP 9800000010 पर भेजें"), "clear")
+        self.assertEqual(self.level("482913 is your OTP. Do not share it with anyone."), "clear")
+
+    def test_fee_before_prize(self):
+        self.assertEqual(self.level("Congratulations, you won 25 lakh. Send a processing charge of 8,500 today"), "danger")
+
+    def test_words_inside_files(self):
+        p = os.path.join(JOB, "note.txt")
+        open(p, "w").write("SBI account will be blocked within 24 hours. Reply with your OTP and PIN immediately")
+        self.assertEqual(checker.check_file(p)["verdict"]["level"], "danger")
+        d = os.path.join(JOB, "note.docx")
+        with zipfile.ZipFile(d, "w") as z:
+            z.writestr("word/document.xml", "<w:p>Reply with your OTP immediately</w:p>")
+        self.assertEqual(checker.check_file(d)["verdict"]["level"], "danger")
+
+    def test_addresses_without_https(self):
+        self.assertEqual(checker.BARE.findall("mail me at a@b.com. It ends.Then"), [])
+        self.assertEqual(checker.BARE.search("Pay at example.com/pay or it goes back").group(0), "example.com/pay")
+
+    def test_bill_amount_keeps_its_currency(self):
+        self.assertEqual(checker.details("Total amount due: Rs. 1,842.50")[0]["value"], "Rs. 1,842.50")
+
+    def test_reply_address_is_whole(self):
+        r = checker.check_email(text="From: a@parcel.example\nReply-To: desk@parcel.example\nSubject: x\n\nhello")
+        self.assertEqual(r["reply_to"], "desk@parcel.example")
+
+    def test_sign_in_page_of_a_known_site(self):
+        self.assertEqual(checker.page_claims("Sign in to GitHub · GitHub", "Continue with Apple", "github.com"), [])
+        self.assertEqual(checker.page_claims("PayPal: log in", "", "paypal-help.weebly.com"), ["paypal"])
+        self.assertEqual(checker.sensitive_fields([{"name": "one-time", "type": "radio"}]), [])
 
 
 class SenderAndSite(unittest.TestCase):

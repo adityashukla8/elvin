@@ -25,9 +25,10 @@
     for(var i=0,p=pieces(text);i<p.length&&!me.off;i++){ var b=null; try{ b=await clip(p[i],o.lang); }catch(e){} if(me.off) return;
       if(b) await new Promise(function(ok){ var s=me.src=ac.createBufferSource(); s.buffer=b; s.connect(ac.destination); me.end=ok; s.onended=ok; s.start(); setTimeout(ok,b.duration*1000+1500); }); else await browserVoice(p[i],o.lang); }
     if(playing===me) playing=null; }
-  async function make(prompt,o){ var d=await call('api/ai',{prompt:prompt,shape:o.shape}), t=Date.now();
+  async function photo(p){ return dataUrl(await shrink(typeof p==='string'?await (await fetch(p)).blob():p,1200)); }
+  async function make(prompt,o){ var b={prompt:prompt,shape:o.shape}; if(o.image) b.image=await photo(o.image); var d=await call('api/ai',b), t=Date.now();
     while(d.job){ if(Date.now()-t>420000) throw new Error('That took too long. Try again.'); await wait(1600); d=await call('api/ai?job='+d.job); } return d.data; }
-  window.Pixie={
+  window.Elvin={
     speak:speak, hush:hush, sound:sound, clip:clip,
     rows:function(t){ return call('api/t/'+t); },
     add:function(t,values){ return call('api/t/'+t,{op:'add',values:values}); },
@@ -39,7 +40,7 @@
     run:function(name,data){ return call('api/x/'+name,data||{}); },
     web:function(url){ return call('api/web',{url:url}); },
     media:function(url){ return 'api/media?url='+encodeURIComponent(url); },
-    ask:async function(prompt,o){ o=o||{}; if(o.shape) return make(prompt,o); var b={prompt:prompt,json:!!o.json}; if(o.image) b.image=await dataUrl(await shrink(o.image,1200)); var d=await call('api/ai',b); return o.json?d.data:d.text; },
+    ask:async function(prompt,o){ o=o||{}; if(o.shape) return make(prompt,o); var b={prompt:prompt,json:!!o.json}; if(o.image) b.image=await photo(o.image); var d=await call('api/ai',b); return o.json?d.data:d.text; },
     upload:async function(file){ var b=/^image\/(?!gif|svg)/.test(file.type)?await shrink(file,1600):file, r=await fetch('api/upload?type='+encodeURIComponent(b.type||'application/octet-stream'),{method:'POST',body:new Blob([b],{type:'text/plain'})}), d=await r.json(); if(!r.ok) throw new Error(d.error||'That file could not be saved.'); return d; },
     remind:function(o){ return call('api/remind',o); },
     reminders:function(){ return call('api/remind'); },

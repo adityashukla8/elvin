@@ -14,12 +14,12 @@ IMAGE = (".jpg", ".jpeg", ".png", ".webp", ".gif", ".heic")
 URL = re.compile(r"(?:https?://|www\.)\S+|\b[\w-]+(?:\.[\w-]+)*\.(?:com|org|net|in|co|io|app|dev|info|xyz|top|shop|site|online|live|club|uk|us|de|eu|me|ly|gl|link|click|bank|gov|edu)\b(?:/\S*)?", re.I)
 MAIL_HEAD = re.compile(r"^\s*(from|subject|reply-to):|dear (customer|user|sir|madam)", re.I | re.M)
 THING = r"(something (?:that|to|which|where|for)|app|tracker|list|calculator|reminder|planner|log|logbook|book|register|page|tool|diary|checklist|ledger|calendar|organi[sz]er|chart|website|site|webpage|game|quiz|puzzle|map|globe|gallery|museum|dashboard|timer|counter|converter|translator|simulator|story ?book|storyteller|album|scrapbook|generator|finder|viewer|player|board|tour|world|wheel|flash ?cards?|recipe box|cook ?book|budget|journal)s?"
-MAKE = re.compile(r"^\W*(hey pixie\W*)?((please|can|could|would|will|you|i|we|want|need|to|like|just|pixie)\W+)*(make|build|create|design|set up)\b"
+MAKE = re.compile(r"^\W*(hey elvin\W*)?((please|can|could|would|will|you|i|we|want|need|to|like|just|elvin)\W+)*(make|build|create|design|set up)\b"
                   r"|\b(make|build|create|need|want|like)\b[^.?!\n]{0,40}\b" + THING + r"\b", re.I)
-SUSPECT = re.compile(r"\b(won|winner|prize|lottery|kyc|otp|pin|cvv|blocked|suspend\w*|verify|refund|parcel|courier|customs|gift ?card|urgent\w*|arrest\w*|police|expire\w*|expiring|whatsapp|telegram|upi|click|claim|password|bank|account|job offer|loan approved)\b", re.I)
+SUSPECT = re.compile(r"\b(new number|transfer|won|winner|prize|lottery|kyc|otp|pin|cvv|blocked|suspend\w*|verify|refund|parcel|courier|customs|gift ?card|urgent\w*|arrest\w*|police|expire\w*|expiring|whatsapp|telegram|upi|click|claim|password|bank|account|job offer|loan approved)\b", re.I)
 POINTING = re.compile(r"\b(this|it|that|link|message|bill|pdf|file|qr|code|email|letter|document|photo|policy)\b", re.I)
 JUDGE = re.compile(r"\b(safe|legit|real|genuine|scam|fake|fraud|check|scan|trust|true|spam|read|look at)\b", re.I)
-HELLO = re.compile(r"^\W*(hi|hello|hey|hey pixie|help|namaste|thanks|thank you|ok|okay|what can you do|who are you|what is this|how does this work)\W*$", re.I)
+HELLO = re.compile(r"^\W*(hi|hello|hey|hey elvin|help|namaste|thanks|thank you|ok|okay|what can you do|who are you|what is this|how does this work)\W*$", re.I)
 
 AMOUNT = re.compile(r"(?:₹|rs\.?|inr|\$|£|€|usd|eur|gbp)?\s*(\d[\d,]*(?:\.\d+)?)\s*(thousand|k|lakhs?|lacs?|crores?|cr|million|mn|m|billion|bn)?\b(?!\s*(?:%|percent|per cent|years?|yrs?|months?|days?))", re.I)
 MULT = {"thousand": 1e3, "k": 1e3, "lakh": 1e5, "lac": 1e5, "crore": 1e7, "cr": 1e7, "million": 1e6, "mn": 1e6, "m": 1e6, "billion": 1e9, "bn": 1e9}
@@ -100,8 +100,12 @@ def parse_offer(text):
     return v, assumed, missing
 
 
+# someone asking for help or a transfer is not a savings offer, even when they promise to pay it back
+PERSONAL = re.compile(r"\b(new number|my phone|transfer|lend|borrow|loan me|pay you back|today|tomorrow|tonight|urgent\w*|upi|fee|charges?|won|prize|otp)\b", re.I)
+
+
 def is_offer(text):
-    return len(text) < 500 and not URL.search(text) and bool(amounts(text)) and bool(OFFERISH.search(text)) and bool(GETS.search(text) or re.search(r"\byears?\b", text, re.I))
+    return not (PERSONAL.search(text) and not re.search(r"\byears?\b", text, re.I)) and len(text) < 500 and not URL.search(text) and bool(amounts(text)) and bool(OFFERISH.search(text)) and bool(GETS.search(text) or re.search(r"\byears?\b", text, re.I))
 
 
 PITCH = re.compile(r"\b(offer\w*|agent|scheme|savings? plan|investment|policy|guaranteed)\b", re.I)
@@ -116,8 +120,8 @@ def check_path(path, tables):
     return path
 
 
-ORDER = re.compile(r"^\W*(hey pixie\W*|please\W+|can you\W+|could you\W+|will you\W+|i want you to\W+)*(make|build|create|design)\b", re.I)
-ASKING = re.compile(r"^\W*(what|which|who|why|when|where|how|do you|did you|are you|can you|could you|have you|tell me|show me|i forgot|remember)\b", re.I)
+ORDER = re.compile(r"^\W*(hey elvin\W*|please\W+|can you\W+|could you\W+|will you\W+|i want you to\W+)*(make|build|create|design)\b", re.I)
+ASKING = re.compile(r"^\W*((so|and|but|then|ok|okay|also|well)\W+)?(should i|can i|could i|is it|is there|does|will|what|which|who|why|when|where|how|do you|did you|are you|can you|could you|have you|tell me|show me|i forgot|remember)\b", re.I)
 WHAT = "Describe an app your family needs. Or paste a link or message, attach a file or photo, or type out a money offer."
 
 
@@ -158,5 +162,5 @@ def route(text, upload_name=None, prev=""):
     if len(t) < 90 and JUDGE.search(t) and POINTING.search(t) and not re.search(r"\d{4}", t):
         return {"do": "ask", "reply": "Yes, I can look at it. Paste the link or the whole message here, or attach the file or photo."}
     if head or len(t) > 160 or SUSPECT.search(t) or re.search(r"\d[\d\s-]{7,}\d", t):
-        return {"do": "check", "kind": classify_input(t, None), "text": t, **({"talk": True} if len(t) < 160 and ASKING.match(t) and not re.search(r"\d{4}", t) else {})}
+        return {"do": "check", "kind": classify_input(t, None), "text": t, **({"talk": True} if len(t) < 400 and not head and (ASKING.match(t) or t.endswith("?")) and not re.search(r"\d{4}", t) else {})}
     return {"do": "ask", "keep": True, "text": t, "talk": True, "reply": "I cannot chat at the moment, but I can still work. Reply “check it” if someone sent you that, or “make an app” if you want one built from it."}

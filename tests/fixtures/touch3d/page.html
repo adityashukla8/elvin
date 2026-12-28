@@ -1,5 +1,5 @@
 <!doctype html><html lang="en" data-theme="morning"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Touch and tell</title>
-<link rel="stylesheet" href="lib/pixie.css"><script src="lib/illo.js"></script>
+<link rel="stylesheet" href="lib/elvin.css"><script src="lib/illo.js"></script>
 <style>body{display:grid;grid-template-rows:1fr auto;height:100dvh;overflow:hidden}#view{min-height:0}#panel{padding:14px var(--s) calc(16px + env(safe-area-inset-bottom));display:grid;gap:12px;justify-items:center;border-top:2px solid var(--line);background:var(--ground)}
 #say{min-height:3.1em;max-width:640px;text-align:center;font-size:18px}h1{position:absolute;z-index:2;left:var(--s);top:18px;pointer-events:none}.picks{justify-content:center;max-height:104px;overflow:auto}</style></head><body>
 <h1 id="title"></h1><div id="view"></div><section id="panel"><p id="say" aria-live="polite">Say what you want to explore.</p><div class="picks" id="old"></div>
@@ -8,8 +8,8 @@
 import { stage, model } from "./lib/stage3d.js";
 const $=id=>document.getElementById(id); let s=null, l=null;
 function show(d){ l?.close(); s?.close(); s=stage($("view"),{sky:d.model.sky,ground:d.model.float?"none":d.model.ground,from:[2.6,2.4,8]}); l=model(s,d.model,{onPart:(p,text)=>{ $("say").textContent=p?text:d.intro; }}); $("title").textContent=d.title; $("say").textContent=d.intro; }
-async function list(){ const rows=await Pixie.rows("models"); $("old").replaceChildren(...rows.slice(0,12).map(r=>{ const b=document.createElement("button"); b.className="pick"; b.textContent=r.name; b.onclick=()=>show(JSON.parse(r.data)); return b; })); return rows; }
-$("form").onsubmit=async e=>{ e.preventDefault(); const q=$("what").value.trim(); if(!q) return; Pixie.sound(); $("make").disabled=true; $("say").innerHTML='<span class="busy">Building it in 3D, about a minute</span>';
- try{ const d=await Pixie.ask("Build a model of: "+q+". Each part is explained to a two year old, in short warm sentences.",{shape:{title:"text: up to four words",intro:"text: one short sentence that invites the child to press something",model:"@model"}}); await Pixie.add("models",{name:d.title,data:JSON.stringify(d)}); show(d); $("what").value=""; list(); }catch(x){ $("say").textContent=x.message; } $("make").disabled=false; };
+async function list(){ const rows=await Elvin.rows("models"); $("old").replaceChildren(...rows.slice(0,12).map(r=>{ const b=document.createElement("button"); b.className="pick"; b.textContent=r.name; b.onclick=()=>show(JSON.parse(r.data)); return b; })); return rows; }
+$("form").onsubmit=async e=>{ e.preventDefault(); const q=$("what").value.trim(); if(!q) return; Elvin.sound(); $("make").disabled=true; $("say").innerHTML='<span class="busy">Building it in 3D, about a minute</span>';
+ try{ const d=await Elvin.ask("Build a model of: "+q+". Each part is explained to a two year old, in short warm sentences.",{shape:{title:"text: up to four words",intro:"text: one short sentence that invites the child to press something",model:"@model"}}); await Elvin.add("models",{name:d.title,data:JSON.stringify(d)}); show(d); $("what").value=""; list(); }catch(x){ $("say").textContent=x.message; } $("make").disabled=false; };
 const rows=await list(); if(rows[0]) show(JSON.parse(rows[0].data)); else { s=stage($("view")); }
 </script></body></html>

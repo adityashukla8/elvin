@@ -1,4 +1,4 @@
-{% extends "base.html" %}{% block title %}Change · Pixie{% endblock %}{% block body %}
+{% extends "base.html" %}{% block title %}Change · Elvin{% endblock %}{% block body %}
 <section class="card" id="change" data-cid="{{ change.id }}" data-status="{{ change.status }}">
 <h1>{{ app.title }}: “{{ change.request }}”</h1>
 {% if change.status == 'building' %}<p class="sub" id="step">A copy of the live app, with its data, is being changed. The live app is untouched.</p><div class="spinner"></div>

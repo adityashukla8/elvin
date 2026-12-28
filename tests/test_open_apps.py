@@ -2,7 +2,7 @@ import importlib.util, json, os, re, sys, tempfile, unittest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "kit"))
 os.environ.setdefault("APP_DIR", tempfile.mkdtemp())
-import openpage
+import kit, openpage
 
 
 def load(name, path):
@@ -37,7 +37,7 @@ class Reach(unittest.TestCase):
 class Page(unittest.TestCase):
     def test_page_is_sandboxed_and_marked(self):
         code, _, body = gallery.handle_open("GET", "/", b"")
-        self.assertTrue(openpage.MARK in body[:200] and body.index(b"pixie.js") < body.index(b"lib/pixie.css"))
+        self.assertTrue(openpage.MARK in body[:200] and body.index(b"elvin.js") < body.index(b"lib/elvin.css"))
         rule = openpage.csp("https://h/x/t/")
         self.assertNotIn("allow-same-origin", rule)
         self.assertNotIn("allow-top-navigation", rule)
@@ -47,7 +47,7 @@ class Page(unittest.TestCase):
         self.assertIsNone(openpage.scan(open(gallery.page_path).read()))
         for bad in ('<body><script src="https://cdn.x/y.js"></script>', "<body><script>localStorage.a=1</script>", '<body><script>fetch("https://a.b")</script>'):
             self.assertTrue(openpage.scan(bad))
-        self.assertIsNone(openpage.scan('<body><input placeholder="A todo"><script>Pixie.web("https://en.wikipedia.org/x")</script>'))
+        self.assertIsNone(openpage.scan('<body><input placeholder="A todo"><script>Elvin.web("https://en.wikipedia.org/x")</script>'))
 
     def test_rows_settings_and_files(self):
         call = lambda m, p, d=None: gallery.handle_open(m, p, json.dumps(d).encode() if d is not None else b"")
@@ -169,9 +169,30 @@ class Audience(unittest.TestCase):
         self.assertIn('lang="en"', openpage.dress('<html lang="en">', spec))
 
     def test_every_style_exists(self):
-        css, doc = (open(os.path.join(ROOT, "kit", f)).read() for f in ("lib/pixie.css", "OPEN.md"))
+        css, doc = (open(os.path.join(ROOT, "kit", f)).read() for f in ("lib/elvin.css", "OPEN.md"))
         for style in openpage.STYLES:
             self.assertIn(style, css), self.assertIn(style, doc), self.assertIn(f'"{style}"', builder.SPEC_SYSTEM)
+
+
+class PhotoAndShape(unittest.TestCase):
+    def test_a_photo_reaches_the_model_with_a_shape(self):
+        got = {}
+        out = formats.make(lambda *a, **k: got.update(k) or '{"name": "Cetirizine"}', "read it", {"name": "text"}, "", "abc")
+        self.assertEqual((out["name"], got.get("image")), ("Cetirizine", "abc"))
+        page = open(os.path.join(ROOT, "kit", "elvin.js")).read()
+        self.assertIn("if(o.image) b.image=await photo(o.image); var d=await call('api/ai',b), t", page)
+
+
+class WikimediaPictures(unittest.TestCase):
+    """Wikimedia refuses originals and odd widths to programs, so the kit asks for a width it serves."""
+    def test_widths(self):
+        w, u = kit.wiki_picture, "https://upload.wikimedia.org/wikipedia/commons"
+        self.assertEqual(w(u + "/1/11/A.png?utm_source=x"), u + "/thumb/1/11/A.png/960px-A.png")
+        self.assertEqual(w(u + "/1/11/A.jpg"), u + "/thumb/1/11/A.jpg/960px-A.jpg")
+        self.assertEqual(w(u + "/thumb/1/11/A.jpg/640px-A.jpg?x=1"), u + "/thumb/1/11/A.jpg/960px-A.jpg")
+        self.assertEqual(w(u + "/thumb/1/11/A.svg/600px-A.svg.png"), u + "/thumb/1/11/A.svg/960px-A.svg.png")
+        for same in ("https://example.org/a/1.jpg", u + "/1/11/A.ogg", "https://en.wikipedia.org/wiki/India"):
+            self.assertEqual(w(same), same)
 
 
 if __name__ == "__main__":

@@ -234,7 +234,7 @@ def read(answer):
     return fill(d)
 
 
-def make(ask, prompt, shape, reader=""):
+def make(ask, prompt, shape, reader="", image=None):
     """ask(system, user, max_tokens, json_only, effort) is the builder's own. One more try when the answer does not fit."""
     used = list(dict.fromkeys(leaves(shape)))
     guides = [f"{n} means {GUIDES[n]}" for n in used if n in GUIDES]
@@ -244,7 +244,7 @@ def make(ask, prompt, shape, reader=""):
     limit, why = 32000 if "@play" in used else 20000, ""
     for _ in range(2):
         try:
-            return fit(shape, read(ask(system, user + why, limit, False, "medium" if guides else "low")))
+            return fit(shape, read(ask(system, user + why, limit, False, "medium" if guides else "low", **({"image": image} if image else {}))))
         except (ValueError, AttributeError, KeyError, TypeError) as e:
             why = f"\n\nA first answer could not be used: {str(e)[:200]}. Send a complete, corrected answer."
     raise RuntimeError("the answer could not be used")

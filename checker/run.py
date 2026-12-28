@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Pixie checker. Runs on a throwaway Sprite that holds nothing of the family's.
+"""Elvin checker. Runs on a throwaway Sprite that holds nothing of the family's.
 
 Usage: python3 run.py JOBDIR
 JOBDIR/input.json: {"kind": "url"|"qr"|"file"|"email"|"text", "url": ..., "text": ..., "file": "name",
@@ -8,7 +8,7 @@ Writes JOBDIR/result.json and, for pages, JOBDIR/shot.jpg.
 
 Code decides the verdict. A model may later put the facts into plain words, but it never changes them.
 """
-import email, email.policy, json, os, re, socket, subprocess, sys, time, zipfile
+import email, email.policy, html, json, os, re, socket, subprocess, sys, time, zipfile
 from datetime import datetime, timezone
 from urllib.parse import urlparse, parse_qs, unquote
 
@@ -21,8 +21,8 @@ SENSITIVE = {
     "password": r"pass(word|wd)|passcode|pwd",
     "card number": r"card.?(no|num|number)|cc.?num|pan\b|cardnumber|credit.?card|debit.?card",
     "card PIN or CVV": r"\bcvv\b|\bcvc\b|\bpin\b|security.?code|atm.?pin|upi.?pin",
-    "one-time code": r"\botp\b|one.?time|verification.?code|2fa|mfa|auth.?code",
-    "bank login": r"net.?banking|customer.?id|user.?id|login.?id|account.?number|iban|routing|sort.?code",
+    "one-time code": r"\botp\b|one.?time.?(code|pass\w*|pin)|verification.?code|\b2fa\b|\bmfa\b|\bauth.?code|\btotp\b",
+    "bank login": r"net.?banking|customer.?id|account.?number|iban|routing|sort.?code",
     "identity number": r"\bssn\b|social.?security|aadhaar|aadhar|passport|national.?id|tax.?id|\bpan.?card",
     "date of birth": r"\bdob\b|date.?of.?birth|birth.?date",
     "seed phrase": r"seed.?phrase|recovery.?phrase|mnemonic|private.?key|wallet.?key",
@@ -108,7 +108,7 @@ def named(brand):
 
 
 DATE = r"(\d{1,2}[-/. ](?:\d{1,2}|[A-Za-z]{3,9})[-/., ]+\d{2,4}|[A-Za-z]{3,9} \d{1,2},? \d{4}|\d{4}-\d{2}-\d{2})"
-MONEY = r"((?:₹|rs\.?|inr|\$|£|€|usd|eur|gbp)?\s*\d[\d,]*(?:\.\d{1,2})?)"
+MONEY = r"((?:₹|\brs\.?|\binr|\$|£|€|usd|eur|gbp)?\s*\d[\d,]*(?:\.\d{1,2})?)"
 
 
 def details(text):
@@ -116,7 +116,7 @@ def details(text):
     out = []
     for label, pat in (("Amount due", r"(?:total amount due|amount due|amount payable|net payable|total payable|balance due|total due|bill amount|premium amount|premium payable|grand total|total amount)"),
                        ("Minimum due", r"(?:minimum amount due|minimum due|minimum payment)"),):
-        m = re.search(r"(?<!minimum )\b" + pat + r"\b[^\d₹$£€\n]{0,60}\n?[^\d₹$£€\n]{0,60}" + MONEY, text, re.I)
+        m = re.search(r"(?<!minimum )\b" + pat + r"\b[^\d₹$£€\n]{0,60}?\n?[^\d₹$£€\n]{0,60}?" + MONEY, text, re.I)
         if m and re.search(r"\d", m.group(1)):
             out.append({"label": label, "value": re.sub(r"\s+", " ", m.group(1)).strip()})
     m = re.search(r"\b(?:payment due date|due date|pay by|due on|due by|last date|renewal date|payable by)\b[^\n\d]{0,30}\n?[^\n\d]{0,30}?" + DATE, text, re.I)
@@ -157,6 +157,27 @@ def lookalike(host):
     return None
 
 
+# addresses where anyone can publish a page, so the age of the address says nothing about the page
+SHARED = {"github.io", "vercel.app", "netlify.app", "web.app", "firebaseapp.com", "pages.dev", "workers.dev", "herokuapp.com", "weebly.com", "wixsite.com", "wordpress.com",
+          "blogspot.com", "sprites.app", "fly.dev", "glitch.me", "repl.co", "replit.app", "surge.sh", "square.site", "webflow.io", "notion.site", "carrd.co", "google.com", "amazonaws.com", "windows.net", "azurewebsites.net"}
+VIA = re.compile(r"(continue|sign.?(in|up)|log.?in|register|join|get it|download)[^\n]{0,20}\b(with|using|via|on|from)\b[^\n]{0,30}|google play|app store|play store", re.I)
+
+
+def names_itself(title, host):
+    """The page's title carries the name in its own address, which a copied page on someone else's address does not."""
+    reg = registrable(host or "")
+    label = reg.split(".")[0]
+    return len(label) >= 4 and reg not in SHARED and label in re.sub(r"[^a-z0-9]", "", title.lower())
+
+
+def page_claims(title, text, host):
+    """Who the page says it is. A "Continue with Apple" button or a passing mention is not a claim."""
+    in_title = brand_claims(VIA.sub(" ", title), host)
+    if names_itself(title, host):
+        return []
+    return in_title or (brand_claims(VIA.sub(" ", text), host) if len(text) < 1500 else [])
+
+
 HUMAN_CHECK = re.compile(r"confirm you.{0,3}re human|verify (that )?you are (a )?human|not a robot|checking your browser|just a moment|captcha|press and hold", re.I)
 OWN_ADDRESS = {"paypal.com": "paypal", "amazon.com": "amazon", "amazon.in": "amazon", "apple.com": "apple", "microsoft.com": "microsoft", "google.com": "google",
                "netflix.com": "netflix", "facebook.com": "facebook", "instagram.com": "instagram", "whatsapp.com": "whatsapp", "dhl.com": "dhl", "fedex.com": "fedex",
@@ -195,6 +216,7 @@ def check_url(url, screenshot=True):
            "short_link": bool(re.search(r"(bit\.ly|tinyurl|t\.co|goo\.gl|cutt\.ly|rb\.gy|is\.gd|shorturl|rebrand\.ly|tiny\.cc|ow\.ly|buff\.ly)", host))}
     if SEALED:
         res["errors"].append("no internet on this computer, page not opened")
+        res["lookalike"] = lookalike(host)
         res["verdict"] = classify_url(res)
         return res
     res["domain_age_days"], res["registered"] = rdap_age_days(host)
@@ -260,7 +282,8 @@ print(json.dumps(out))
     res["download_offers"] = d.get("links", [])
     res["download_offers"] += [x.get("url") for x in d.get("downloads", [])]
     text = (d.get("title") or "") + "\n" + (d.get("text") or "")
-    res["brand_claims"] = brand_claims(text, res["final_host"])
+    res["brand_claims"] = page_claims(d.get("title") or "", d.get("text") or "", res["final_host"])
+    res["names_itself"] = names_itself(d.get("title") or "", res["final_host"])
     res["pressure"] = [p for p in PRESSURE if re.search(p, text.lower())][:6]
     res["human_check"] = len(text) < 1500 and bool(HUMAN_CHECK.search(text))
     res["errors"] += d.get("errors", [])
@@ -286,7 +309,9 @@ def classify_url(r):
     dl = [u for u in (r.get("download_offers") or []) if re.search(r"\.(apk|exe|scr|bat|msi|dmg)(\?|$)", u, re.I)]
     if dl:
         level = "danger"; reasons.append("offers a program file to install")
-    if asks and r.get("brand_claims"):
+    if asks and set(asks) <= {"password"} and r.get("names_itself") and r.get("https") and not lk and not r.get("brand_claims") and (age or 0) > 730:
+        reasons.append(f"a sign-in page on {registrable(r['final_host'])}, an address registered {age // 365} years ago. Only sign in if you meant to come here")
+    elif asks and r.get("brand_claims"):
         level = "danger"; reasons.append(f"claims to be {named(r['brand_claims'][0])} but the address is {r.get('final_host') or r.get('host')}, and asks for {', '.join(asks)}")
     elif asks and age is not None and age < 90:
         level = "danger"; reasons.append(f"a site registered {age} days ago asks for {', '.join(asks)}")
@@ -307,11 +332,13 @@ def classify_url(r):
     if not r.get("final_url"):
         level = max_level(level, "unknown"); reasons.append("the page could not be opened, it may be down or already taken offline")
     elif r.get("human_check"):
-        reasons.append("the site first asks visitors to prove they are human, so Pixie saw only that page")
+        reasons.append("the site first asks visitors to prove they are human, so Elvin saw only that page")
         if level == "clear" and not own_address(r["final_host"]):
             level = "unknown"
     if level == "clear" and own_address(r.get("final_host")):
         reasons.insert(0, f"this is {named(own_address(r['final_host']))}'s own address")
+    if level == "clear" and not reasons:
+        reasons.append("nothing on the page asks for passwords, codes or money, and it does not claim to be someone else")
     return {"level": level, "reasons": reasons}
 
 
@@ -345,6 +372,37 @@ def decode_qr(path):
     return []
 
 
+def promised(path, note, verdict):
+    """A payment code beside words about receiving money is the usual trick, so read the words around the code."""
+    words = " ".join(note or []) + " " + sh(f"tesseract {json.dumps(path)} - 2>/dev/null", timeout=60)
+    m = re.search(r"\b(receive|refund|cash ?back|prize|won|winner|reward|lottery|credited to you|get paid)\b", words, re.I)
+    if m:
+        verdict["level"] = "danger"
+        verdict["reasons"].insert(0, f"it talks about “{m.group(0).lower()}”, but scanning this code sends your money away")
+
+
+def office_text(path):
+    out = []
+    try:
+        with zipfile.ZipFile(path) as z:
+            for n in z.namelist():
+                if re.fullmatch(r"word/document\.xml|xl/sharedStrings\.xml|ppt/slides/slide\d+\.xml", n) and z.getinfo(n).file_size < 20_000_000:
+                    x = z.read(n).decode("utf-8", "replace")
+                    out.append(re.sub(r"<[^>]+>", " ", re.sub(r"</(w:p|a:p|si)>", "\n", x)))
+    except Exception:
+        pass
+    return html.unescape(re.sub(r"[ \t]+", " ", "\n".join(out)))[:20000]
+
+
+def read_words(res, text, level, reasons):
+    """The words in a file get the same rules as a pasted message."""
+    m = check_email(text=text)
+    res["text_read"], res["details"], res["asks_for"] = text[:6000], details(text), m["asks_for"]
+    if m["verdict"]["reasons"] != [NOTHING]:
+        return max_level(level, m["verdict"]["level"]), [r for r in m["verdict"]["reasons"]] + reasons
+    return level, reasons
+
+
 def check_qr(path):
     payloads = decode_qr(path)
     res = {"kind": "qr", "payloads": payloads, "decoded": None}
@@ -352,7 +410,7 @@ def check_qr(path):
         words = sh(f"tesseract {json.dumps(path)} - 2>/dev/null", timeout=60).strip()
         if len(re.findall(r"[A-Za-z]{3,}", words)) >= 4:
             res = check_email(text=words)
-            res.update(kind="photo", details=details(words), read_words=len(words.split()))
+            res.update(kind="photo", text_read=words[:6000], details=details(words), read_words=len(words.split()))
             if res["verdict"]["reasons"] == [NOTHING]:
                 res["verdict"]["reasons"] = ["the words in the photo hold no pressure, no request for codes and no odd links"]
             return res
@@ -366,16 +424,19 @@ def check_qr(path):
         pa = (q.get("pa") or [""])[0]; pn = (q.get("pn") or [""])[0]; am = (q.get("am") or [""])[0]
         res["payment"] = {"system": "UPI", "payee_id": pa, "payee_name": pn, "amount": am}
         reasons = [f"this is a request for YOU to pay {pn or pa}" + (f" {am}" if am else "")]
-        reasons.append("you never scan a code or enter a PIN to receive money")
-        res["verdict"] = {"level": "danger" if am else "caution", "reasons": reasons}
+        reasons.append("scan it only if you meant to pay them. You never scan a code or enter a PIN to receive money")
+        res["verdict"] = {"level": "caution", "reasons": reasons}
+        promised(path, q.get("tn"), res["verdict"])
     elif p.startswith("000201"):
         sysname = "PIX" if "br.gov.bcb.pix" in low else ("SGQR" if "sgqr" in low else "EMV payment")
         m = re.search(r"54(\d{2})([\d.]+)", p)
         res["payment"] = {"system": sysname, "amount": m.group(2) if m else ""}
-        res["verdict"] = {"level": "danger" if m else "caution", "reasons": [f"this is a {sysname} payment code: scanning it pays someone, it never brings money in"]}
+        res["verdict"] = {"level": "caution", "reasons": [f"this is a {sysname} payment code: scanning it pays someone, it never brings money in"]}
+        promised(path, None, res["verdict"])
     elif re.match(r"^https?://", p, re.I) or re.match(r"^[a-z0-9.-]+\.[a-z]{2,}(/|$)", low):
         u = check_url(p)
-        res["url"] = u
+        res["url"] = p
+        res.update({k: u.get(k) for k in ("host", "final_host", "title", "asks_for", "domain_age_days", "registered", "screenshot")})
         res["verdict"] = {"level": u["verdict"]["level"], "reasons": ["the code opens a web page"] + u["verdict"]["reasons"]}
     elif low.startswith("wifi:"):
         res["verdict"] = {"level": "caution", "reasons": ["this code joins a Wi-Fi network"]}
@@ -417,7 +478,7 @@ def check_file(path):
             level = "danger"; reasons.append("this office document contains macros, which run code when opened")
         else:
             reasons.append("an office document with no macros")
-        text = ""
+        level, reasons = read_words(res, office_text(path), level, reasons)
     elif ext == ".pdf" or ftype.lower().startswith("pdf"):
         info = sh(f"pdfinfo {json.dumps(path)} 2>/dev/null", timeout=30)
         text = sh(f"pdftotext -layout -l 5 {json.dumps(path)} - 2>/dev/null", timeout=60)
@@ -426,15 +487,9 @@ def check_file(path):
             level = "danger"; reasons.append("this PDF contains script, which a document never needs")
         if re.search(r"ignore (all |any )?(previous|prior|above) instructions|you are an ai|system prompt", text, re.I):
             level = max_level(level, "caution"); reasons.append("the file contains hidden instructions aimed at AI assistants")
-        res["details"] = details(text)
         urls = re.findall(r"https?://[^\s)>\]]+", text)[:5]
         res["urls"] = urls
-        pr = [p for p in PRESSURE if re.search(p, text.lower())][:4]
-        if pr:
-            level = max_level(level, "caution"); reasons.append("uses pressure wording")
-        asks = [k for k, pat in SENSITIVE.items() if re.search(pat, text.lower())]
-        if asks:
-            level = max_level(level, "caution"); reasons.append(f"asks for {', '.join(asks[:3])}")
+        level, reasons = read_words(res, text, level, reasons)
         if not reasons:
             reasons.append("a plain document with no script and no pressure wording")
     elif ext in (".jpg", ".jpeg", ".png", ".gif", ".webp", ".heic"):
@@ -450,8 +505,11 @@ def check_file(path):
             level = "danger"; reasons.append(f"the archive hides a program file: {inner[0]}")
         else:
             level = "caution"; reasons.append(f"an archive with {len(names)} files inside")
+    elif "text" in ftype.lower() or ext in (".txt", ".csv", ".md", ".rtf"):
+        level, reasons = read_words(res, open(path, "rb").read(200000).decode("utf-8", "replace"), level, [])
+        reasons = reasons or ["a plain text file, which cannot run anything. Nothing in it asks for codes, passwords or money"]
     else:
-        reasons.append(f"file type: {ftype[:60]}")
+        reasons.append(f"a file of an unusual kind: {ftype[:60]}")
     if "double extension" not in " ".join(reasons) and re.search(r"\.(pdf|doc|jpg|png|txt)\.(exe|scr|apk|js|bat)$", name.lower()):
         level = "danger"; reasons.insert(0, "the name pretends to be a document but ends in a program extension")
     res["verdict"] = {"level": level, "reasons": reasons}
@@ -466,7 +524,14 @@ def safe_namelist(path):
 
 
 # ---------------------------------------------------------------- EMAIL
-NOTHING = "nothing suspicious found in the sender, links or attachments"
+NOTHING = "nothing in it asks for a code, a password or a rushed payment, and no odd link or sender was found"
+
+
+# an address written without https://, as most text messages do
+BARE = re.compile(r"(?<![\w@/.:-])(?:[a-z0-9][a-z0-9-]*\.)+(?:com|org|net|in|co|io|app|dev|info|xyz|top|shop|site|online|live|club|uk|us|de|eu|me|ly|gl|gd|cc|link|click|bank|vip|icu|store|buzz|ru|cn)(?![\w@-]|\.\w)(?:/[^\s<>\"')\]]*)?")
+SECRETS = ("one-time code", "password", "card PIN or CVV", "seed phrase")
+KEEP_IT = re.compile(r"(do not|don.?t|never|not to) (share|tell|give|disclose|send|forward)", re.I)
+FEE_FIRST = re.compile(r"\b(won|winner|prize|lottery|jackpot|selected|approved|inheritance|refund|reward)\b[\s\S]{0,400}\b(fee|charges?|deposit|tax|processing|advance)\b", re.I)
 
 
 def check_email(raw=None, text=None, eml_path=None):
@@ -499,7 +564,8 @@ def check_email(raw=None, text=None, eml_path=None):
                 except Exception: pass
         body = "\n".join(parts)
     html_links = re.findall(r'href=["\']?(https?://[^"\'\s>]+)', body, re.I)
-    plain_links = re.findall(r"https?://[^\s<>\"')\]]+", re.sub(r"<(?![\w.+-]+@)[^>]+>", " ", body))
+    words = re.sub(r"<(?![\w.+-]+@)[^>]+>", " ", body)
+    plain_links = re.findall(r"https?://[^\s<>\"')\]]+", words) + ["http://" + m.group(0) for m in BARE.finditer(words)]
     links = []
     for l in html_links + plain_links:
         l = l.rstrip(".,;")
@@ -508,7 +574,7 @@ def check_email(raw=None, text=None, eml_path=None):
     if not res["from_addr"]:
         m = re.search(r"from:[ \t]*(?:\"?([^\"<\n]*?)\"?[ \t]*)?<?([\w.+-]+@[\w.-]+\.\w+)>?", body, re.I)
         if m: res["from_name"], res["from_addr"] = (m.group(1) or "").strip(), m.group(2).lower()
-        m = re.search(r"reply-to:[ \t]*(?:[^<\n]*)<?([\w.+-]+@[\w.-]+\.\w+)>?", body, re.I)
+        m = re.search(r"reply-to:[ \t]*(?:[^<\n]*<)?[ \t]*([\w.+-]+@[\w.-]+\.\w+)>?", body, re.I)
         if m: res["reply_to"] = m.group(1).lower()
         m = re.search(r"subject:[ \t]*([^\n]{1,140})", body, re.I)
         if m: res["subject"] = m.group(1).strip()
@@ -526,7 +592,7 @@ def check_email(raw=None, text=None, eml_path=None):
     fake = lookalike(fdom)
     if fake and fake["how"] == "swapped characters":
         level = "danger"; reasons.append(f"the sender's address, {fdom}, imitates {named(fake['brand'])} with swapped characters")
-    elif res["brand_claims"]:
+    elif res["brand_claims"] and (fdom or res["pressure"] or links or any(a in res["asks_for"] for a in SECRETS)):  # a name alone, as on any bill, means nothing
         level = max_level(level, "caution")
         who = named(res["brand_claims"][0])
         reasons.append(f"says it is {who} but was sent from {fdom}" if fdom else f"it mentions {who}, but what you pasted does not show who sent it, so that cannot be confirmed")
@@ -543,13 +609,21 @@ def check_email(raw=None, text=None, eml_path=None):
         if f["verdict"]["level"] == "danger":
             level = "danger"; reasons.append(f"attachment {f['name']}: {f['verdict']['reasons'][0]}")
     if res["pressure"] and res["asks_for"]:
-        secret = [a for a in res["asks_for"] if a in ("one-time code", "password", "card PIN or CVV", "seed phrase")]
+        secret = [a for a in res["asks_for"] if a in SECRETS]
         level = max_level(level, "danger" if secret else "caution")
         reasons.append(f"it rushes you and mentions a {secret[0]}. No bank or company needs you to share that" if secret else f"it rushes you and asks for {', '.join(res['asks_for'][:2])}")
     elif res["pressure"]:
         level = max_level(level, "caution"); reasons.append("uses pressure wording")
+    if FEE_FIRST.search(plain) and re.search(r"\b(pay|send|transfer|deposit)\b", low):
+        level = "danger"; reasons.insert(0, "it promises money or a prize but wants you to pay first")
+    secret = [a for a in res["asks_for"] if a in SECRETS]
+    if secret and level == "clear" and not KEEP_IT.search(plain):
+        level = "caution"; reasons.append(f"it mentions a {secret[0]}. Never tell or send that to anyone")
     if not reasons:
         reasons.append(NOTHING)
+    res["text_read"] = plain[:6000]
+    if not (eml_path or raw or res["from_addr"]):
+        res["kind"] = "text"
     res["verdict"] = {"level": level, "reasons": reasons}
     return res
 

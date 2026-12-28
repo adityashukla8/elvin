@@ -1,15 +1,19 @@
-"""Pixie app kit. Every family app is one app.py written against this file, plus one SQLite file.
+"""Elvin app kit. Every family app is one app.py written against this file, plus one SQLite file.
 
 Standard library only. No network. The kit renders the pages, stores the rows, and talks to the
 records service (the member's own documents) when the app is allowed to.
 """
 import datetime as _dt
+import hashlib
 import html as _html
 import json
 import mimetypes
 import os
 import re
+import secrets
+import socket
 import sqlite3
+import threading
 import time
 import uuid
 import urllib.error
@@ -31,7 +35,7 @@ CURRENCY = os.environ.get("CURRENCY", "₹")
 OWNER = os.environ.get("OWNER", "family")
 
 WEB_HOSTS = [h for h in os.environ.get("WEB_HOSTS", "").split(",") if h]   # the network policy allows the same list and nothing else
-TESTING = os.environ.get("PIXIE_TEST") == "1"
+TESTING = os.environ.get("ELVIN_TEST") == "1"
 FILES_DIR = os.path.join(DATA_DIR, "files")
 HERE = os.path.dirname(os.path.abspath(__file__))
 MAX_FILE = 12 * 1024 * 1024
@@ -200,6 +204,8 @@ class _SameHosts(urllib.request.HTTPRedirectHandler):
 
 _OPENER = urllib.request.build_opener(_SameHosts)
 _CACHE = {}
+_LANES, _LANES_LOCK = {}, threading.Lock()  # a page can want forty pictures at once, and most sites refuse that, so each site gets three requests at a time
+WEB_WAIT = 40  # seconds. Nobody waits longer than this for a page
 
 
 def _web_check(url):
@@ -208,29 +214,111 @@ def _web_check(url):
         raise ValueError(f"This app is not allowed to reach {u.hostname or url[:60]}. It may reach: {', '.join(WEB_HOSTS) or 'nothing'}.")
 
 
+_WIKI_SIZES = (120, 250, 330, 500, 960, 1280, 1920, 3840)  # the only widths Wikimedia serves to programs, and it refuses full-size originals
+
+
+def wiki_picture(url):
+    """The same Wikimedia picture at a width it is willing to serve."""
+    m = re.match(r"(https://(?:upload|thumb)\.wikimedia\.org/wikipedia/[\w-]+)/(thumb/)?([0-9a-f]/[0-9a-f]{2})/([^/?#]+)(?:/([^/?#]*?)(\d+)px-([^/?#]+))?(?:[?#].*)?$", url)
+    if not m or bool(m.group(2)) != bool(m.group(6)):
+        return url
+    base, _, folder, name, lead, width, tail = m.groups()
+    if width:
+        size = next((w for w in _WIKI_SIZES if w >= int(width)), _WIKI_SIZES[-1])
+        return f"{base}/thumb/{folder}/{name}/{lead}{size}px-{tail}"
+    ext = name.rsplit(".", 1)[-1].lower()
+    if ext not in ("jpg", "jpeg", "png", "gif", "webp", "svg", "tif", "tiff"):
+        return url
+    lead, end = ("lossy-page1-", ".jpg") if ext in ("tif", "tiff") else ("", ".png" if ext == "svg" else "")
+    return f"{base}/thumb/{folder}/{name}/{lead}960px-{name}{end}"
+
+
+def _lane(host):
+    with _LANES_LOCK:
+        return _LANES.setdefault(host, threading.Semaphore(3))
+
+
+def _kept(url):
+    return os.path.join(DATA_DIR, "pictures", hashlib.sha256(url.encode()).hexdigest()[:32])
+
+
+def _keep_picture(url, data, ctype):
+    """Pictures stay on this app's own disk, so a second visit is quick and the site is asked once."""
+    try:
+        d = os.path.dirname(_kept(url))
+        os.makedirs(d, exist_ok=True)
+        old = sorted((os.path.join(d, f) for f in os.listdir(d)), key=os.path.getmtime)
+        for f in old[:max(0, len(old) - 400)]:
+            os.remove(f)
+        tmp = _kept(url) + "." + secrets.token_hex(4)
+        with open(tmp, "wb") as f:
+            f.write(ctype.split(";")[0].strip()[:60].encode() + b"\n" + data)
+        os.replace(tmp, _kept(url))
+    except OSError:
+        pass
+
+
 def web_fetch(url):
     """GET one allowed address. Returns (bytes, content type). Small answers are kept for five minutes."""
-    url = re.sub(r"^http://", "https://", str(url))
+    url = wiki_picture(re.sub(r"^http://", "https://", str(url)))
     url = urllib.parse.quote(url, safe="%/:=&?~#+!$,;'@()*[]|")
     _web_check(url)
     hit = _CACHE.get(url)
     if hit and hit[0] > time.time():
         return hit[1], hit[2]
-    req = urllib.request.Request(url, headers={"user-agent": "family-app-kit/1.0", "accept": "*/*"})
     try:
-        with _OPENER.open(req, timeout=25) as r:
-            data, ctype = r.read(MAX_FILE + 1), r.headers.get("content-type", "application/octet-stream")
-    except urllib.error.HTTPError as e:
-        raise ValueError(f"{urllib.parse.urlparse(url).hostname} answered {e.code}.")
-    except urllib.error.URLError:
-        raise ValueError(f"{urllib.parse.urlparse(url).hostname} could not be reached.")
+        with open(_kept(url), "rb") as f:
+            kind, _, data = f.read().partition(b"\n")
+        return data, kind.decode()
+    except OSError:
+        pass
+    host = urllib.parse.urlparse(url).hostname
+    with _lane(host):
+        data, ctype = _ask_site(url, host, hit)
     if len(data) > MAX_FILE:
         raise ValueError("That file is too large.")
-    if len(data) < 600_000:
+    if ctype.startswith("image/"):
+        _keep_picture(url, data, ctype)
+    elif len(data) < 600_000:
         if len(_CACHE) > 150:
             _CACHE.clear()
         _CACHE[url] = (time.time() + 300, data, ctype)
     return data, ctype
+
+
+def _ask_site(url, host, hit):
+    why, began = "", time.time()
+    for turn in range(5):
+        again, pause = turn < 4, 1.5
+        req = urllib.request.Request(url, headers={"user-agent": "family-app-kit/1.0", "accept": "*/*"})
+        try:
+            with _OPENER.open(req, timeout=WEB_WAIT) as r:
+                data, ctype = r.read(MAX_FILE + 1), r.headers.get("content-type", "application/octet-stream")
+            return data, ctype
+        except urllib.error.HTTPError as e:
+            why = f"{host} answered {e.code}."
+            if TESTING:  # the site's own words help the builder mend the request
+                why += " " + re.sub(r"(?s)<(style|script|head).*?</\1>|<[^>]*>|\s+", " ", f"{e.reason} " + e.read(4000).decode("utf-8", "replace")).strip()[:300]
+            if e.code == 429:  # too many requests: wait as long as the site says, then longer each time
+                said = e.headers.get("retry-after", "")
+                pause = max(int(said) if said.isdigit() else 0, 2 ** turn)
+                wide = re.search(r"wikimedia\.org/.*/(?:[\w-]*?)(\d+)px-", url)
+                less = [w for w in _WIKI_SIZES if wide and 330 <= w < int(wide.group(1))]
+                if less:  # a smaller copy is usually ready at once, where a large one has to be made
+                    url, pause = url[:wide.start(1)] + str(less[-1]) + url[wide.end(1):], 0.5
+            else:
+                again = turn < 1 and e.code in (502, 503)
+        except socket.timeout:
+            why, again = f"{host} did not answer within {WEB_WAIT} seconds.", False
+        except (urllib.error.URLError, OSError) as e:
+            slow = isinstance(getattr(e, "reason", None), socket.timeout)
+            why, again = (f"{host} did not answer within {WEB_WAIT} seconds." if slow else f"{host} could not be reached."), turn < 1 and not slow
+        if not again or time.time() - began + pause > WEB_WAIT:
+            break
+        time.sleep(pause)
+    if hit:  # an older answer is better than none
+        return hit[1], hit[2]
+    raise ValueError(why)
 
 
 def web_text(url):
@@ -249,7 +337,7 @@ def wiki(titles, lang="en"):
     ask = [t for t in dict.fromkeys(titles) if t and t not in out and "|" not in t]
     for i in range(0, len(ask), 20):
         part = ask[i:i + 20]
-        q = web_json(f"https://{lang}.wikipedia.org/w/api.php?action=query&format=json&formatversion=2&redirects=1&prop=pageimages|extracts&exintro=1&explaintext=1&exlimit=20&exchars=700&piprop=thumbnail&pithumbsize=640&pilimit=50&titles=" + urllib.parse.quote("|".join(part), safe="")).get("query", {})
+        q = web_json(f"https://{lang}.wikipedia.org/w/api.php?action=query&format=json&formatversion=2&redirects=1&prop=pageimages|extracts&exintro=1&explaintext=1&exlimit=20&exchars=700&piprop=thumbnail&pithumbsize=960&pilimit=50&titles=" + urllib.parse.quote("|".join(part), safe="")).get("query", {})
         via = {r["from"]: r["to"] for r in q.get("normalized", []) + q.get("redirects", [])}
         pages = {p["title"]: p for p in q.get("pages", [])}
         for t in part:
@@ -582,7 +670,7 @@ JS = """
         var fields=[]; form.querySelectorAll('[data-label]').forEach(function(el){ fields.push({name:el.name||el.dataset.name,label:el.dataset.label,type:el.dataset.type||el.tagName.toLowerCase()}); });
         var fd=new FormData(); fd.append('audio', new Blob(chunks,{type:rec.mimeType||'audio/webm'}), 'entry.webm'); fd.append('fields', JSON.stringify(fields));
         try{
-          var r=await (await fetch('/pixie/voice-fill',{method:'POST',body:fd})).json(); if(r.error){ hint.textContent=r.error; return; }
+          var r=await (await fetch('/elvin/voice-fill',{method:'POST',body:fd})).json(); if(r.error){ hint.textContent=r.error; return; }
           Object.keys(r.values||{}).forEach(function(k){ var v=String(r.values[k]); form.querySelectorAll('[name="'+CSS.escape(k)+'"]').forEach(function(el){ if(el.type==='checkbox') el.checked=/^(1|true|yes)$/i.test(v); else if(el.type==='radio') el.checked=el.value.toLowerCase()===v.toLowerCase()||el.checked; else el.value=v; }); });
           hint.textContent=r.transcript?'Heard: “'+r.transcript+'”. Check it, then save.':'Check the form, then save.';
         }catch(e){ hint.textContent='Could not fill the form. Type instead.'; }
@@ -607,7 +695,7 @@ class App:
         self.page_path = None  # set by serve.py when the version has its own page.html
 
     def action(self, name):
-        """Server code the page can call with Pixie.run(name, data). The function takes a dict and returns anything JSON can hold."""
+        """Server code the page can call with Elvin.run(name, data). The function takes a dict and returns anything JSON can hold."""
         def deco(fn):
             self.actions[name] = fn
             return fn
@@ -640,7 +728,7 @@ class App:
         who = OWNER.capitalize()
         return f"""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="{sky}">
 <title>{esc(title)}</title><style>{CSS}:root{{--p:{p};--p-deep:{deep};--wash:{wash};--sky:{sky}}}</style></head><body>
-<header class="top"><div class="top-in"><div class="nav"><a class="back" href="{home}">Back to Pixie</a><span class="who">{esc(who)}</span></div>
+<header class="top"><div class="top-in"><div class="nav"><a class="back" href="{home}">Back to Elvin</a><span class="who">{esc(who)}</span></div>
 <div class="name"><span class="tile">{icon(self.icon, 32)}</span><div><h1>{esc(self.title)}</h1>{f"<p>{esc(self.description)}</p>" if self.description else ""}</div></div></div></header>
 <main>{msg}{body}</main><footer>This app has its own computer, with no internet access.</footer>
 <script>{JS}</script></body></html>"""
@@ -661,11 +749,11 @@ class App:
         bools = form.pop("_bools", [])  # an unticked box sends nothing, so the form names its boxes
         form = {k: v[0] for k, v in form.items()}
         path = u.path
-        if path == "/pixie/summary":
+        if path == "/elvin/summary":
             return 200, "application/json", json.dumps(self.summary_fn() if self.summary_fn else {}).encode()
-        if path == "/pixie/about":
+        if path == "/elvin/about":
             return 200, "application/json", json.dumps({"title": self.title, "description": self.description, "tables": {n: [f["name"] for f in t.fields] for n, t in self.tables.items()}}).encode()
-        if path == "/pixie/internet-test":
+        if path == "/elvin/internet-test":
             try:
                 urllib.request.urlopen("https://example.com/", timeout=6)
                 return 200, "application/json", json.dumps({"reached_internet": True}).encode()
@@ -715,8 +803,8 @@ class App:
         path, query = u.path, {k: v[0] for k, v in urllib.parse.parse_qs(u.query).items()}
         if method == "GET" and path == "/":
             return 200, "text/html", openpage.assemble(open(self.page_path, encoding="utf-8").read()).encode()
-        if method == "GET" and path == "/pixie.js":
-            return 200, "text/javascript", open(os.path.join(HERE, "pixie.js"), "rb").read()
+        if method == "GET" and path == "/elvin.js":
+            return 200, "text/javascript", open(os.path.join(HERE, "elvin.js"), "rb").read()
         m = re.match(r"^/(lib|files)/([A-Za-z0-9_][A-Za-z0-9_.-]*)$", path)
         if m and method == "GET":
             f = os.path.join(os.path.join(HERE, "lib") if m.group(1) == "lib" else FILES_DIR, m.group(2))
@@ -821,7 +909,7 @@ class App:
             def _do(self, method):
                 n = int(self.headers.get("content-length") or 0)
                 body = self.rfile.read(n) if n else b""
-                base = self.headers.get("x-pixie-base", "")
+                base = self.headers.get("x-elvin-base", "")
                 try:
                     out = app.handle_open(method, self.path, body) if app.page_path else None
                     code, ctype, data = out or app.handle(method, self.path, body, base)

@@ -9,7 +9,7 @@
       chunks=[]; rec=new MediaRecorder(stream); rec.ondataavailable=function(e){chunks.push(e.data)};
       rec.onstop=async function(){ stream.getTracks().forEach(function(t){t.stop()}); mic.classList.remove('on'); mic.querySelector('span').textContent='Speak'; if(hint) hint.textContent='Listening done…';
         var fd=new FormData(); fd.append('audio', new Blob(chunks,{type:rec.mimeType||'audio/webm'}), 'say.webm');
-        try{ var r=await fetch('/pixie/voice',{method:'POST',body:fd}); var d=await r.json(); if(d.transcript){ target.value=(target.value?target.value+' ':'')+d.transcript; if(hint) hint.textContent='Check the words, then send.'; } else if(hint){ hint.textContent=d.error||'Nothing heard.'; } }catch(e){ if(hint) hint.textContent='Could not reach the voice service.'; } };
+        try{ var r=await fetch('/elvin/voice',{method:'POST',body:fd}); var d=await r.json(); if(d.transcript){ target.value=(target.value?target.value+' ':'')+d.transcript; if(hint) hint.textContent='Check the words, then send.'; } else if(hint){ hint.textContent=d.error||'Nothing heard.'; } }catch(e){ if(hint) hint.textContent='Could not reach the voice service.'; } };
       rec.start(); mic.classList.add('on'); mic.querySelector('span').textContent='Stop'; if(hint) hint.textContent='Listening… press Stop when done.';
     });
   }
@@ -18,7 +18,7 @@
     function tell(kind,text){ out.className='flash '+kind; out.textContent=text; out.hidden=false; out.scrollIntoView({block:'nearest'}); }
     f.addEventListener('input',function(){ out.hidden=true; });
     f.addEventListener('submit',async function(e){ e.preventDefault(); if(b.disabled) return; b.disabled=true; b.textContent='Saving…'; out.hidden=true;
-      try{ var r=await fetch(f.action,{method:'POST',body:new FormData(f),headers:{'x-pixie':'1'}}), d=await r.json().catch(function(){ return {}; }); if(r.ok&&d.ok) tell('ok',f.dataset.live); else tell('bad',d.error||'That was not saved. Please try again in a minute.'); }
+      try{ var r=await fetch(f.action,{method:'POST',body:new FormData(f),headers:{'x-elvin':'1'}}), d=await r.json().catch(function(){ return {}; }); if(r.ok&&d.ok) tell('ok',f.dataset.live); else tell('bad',d.error||'That was not saved. Please try again in a minute.'); }
       catch(x){ tell('bad','That was not saved, because the connection dropped. Check it and press Save again.'); }
       b.disabled=false; b.textContent=label; }); });
   // every other form shows that it is working, and cannot be sent twice
@@ -30,5 +30,5 @@
     function pick(i, focus){ tabs.forEach(function(t,k){ t.setAttribute('aria-selected',k===i); t.tabIndex=k===i?0:-1; document.getElementById(t.getAttribute('aria-controls')).classList.toggle('on',k===i); }); if(focus) tabs[i].focus(); }
     tabs.forEach(function(t,i){ t.onclick=function(){ pick(i); }; t.onkeydown=function(e){ var d={ArrowDown:1,ArrowRight:1,ArrowUp:-1,ArrowLeft:-1}[e.key]; if(d){ e.preventDefault(); pick((i+d+tabs.length)%tabs.length,true); } }; }); pick(0); });
   // permission card: internet test
-  var nt=$('#nettest'); if(nt){ nt.addEventListener('click', async function(){ var out=$('#netout'); out.textContent='Trying…'; nt.disabled=true; try{ var d=await (await fetch('/apps/'+nt.dataset.slug+'/internet-test',{method:'POST'})).json(); var r=d.result||{}; out.textContent = r.reached_internet ? 'It reached the internet. That should not happen.' : 'Blocked by the host: '+(r.error||'no route'); }catch(e){ out.textContent='Could not run the test.'; } nt.disabled=false; }); }
+  var nt=$('#nettest'); if(nt){ nt.addEventListener('click', async function(){ var out=$('#netout'); out.textContent='Trying…'; nt.disabled=true; try{ var d=await (await fetch('/apps/'+nt.dataset.slug+'/internet-test',{method:'POST'})).json(); var r=d.result||{}; out.textContent = r.reached_internet ? 'It reached a site it should not. Tell the family admin.' : r.reached_internet===false ? 'Blocked, as it should be. The app tried example.com and the host refused.' : 'The app did not answer. Try again in a few seconds.'; }catch(e){ out.textContent='Could not run the test.'; } nt.disabled=false; }); }
 })();

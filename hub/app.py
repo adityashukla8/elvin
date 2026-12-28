@@ -1,14 +1,13 @@
-"""Pixie hub: the family's front door. Public URL, sign-in, voice, and the two verbs.
+"""Elvin hub: the family's front door. Public URL, sign-in, voice, and the two verbs.
 
-Hey Pixie, is this legit?   -> a throwaway Sprite opens the thing, code decides, the member hears the verdict
-Hey Pixie, make me an app   -> a sealed Sprite per app, built by the builder, checked by code before it is shown
+Hey Elvin, is this legit?   -> a throwaway Sprite opens the thing, code decides, the member hears the verdict
+Hey Elvin, make me an app   -> a sealed Sprite per app, built by the builder, checked by code before it is shown
 """
-import base64, hashlib, hmac, json, os, re, secrets, sqlite3, subprocess, threading, time, uuid
+import textwrap, base64, hashlib, hmac, json, os, re, secrets, sqlite3, subprocess, threading, time, uuid
 from datetime import datetime, timedelta, timezone
 from urllib.parse import parse_qs, quote, urlencode
 
 from fastapi import FastAPI, Request, Response, UploadFile, File, Form
-from fastapi.concurrency import run_in_threadpool
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, FileResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
@@ -48,6 +47,15 @@ APP_TEMPLATE = "hm-x-template-app-{owner}"
 LEVEL_WORDS = {"danger": "Do not trust this", "caution": "Be careful", "clear": "Nothing suspicious found", "unknown": "Could not check"}
 
 app = FastAPI()
+@app.middleware("http")
+async def same_site(request: Request, call_next):
+    """Forms are only taken from this site's own pages. App frames under /x/ carry a pass instead and have no origin."""
+    o = request.headers.get("origin")
+    if request.method == "POST" and o and PUBLIC_URL and o != PUBLIC_URL.rstrip("/") and not request.url.path.startswith("/x/"):
+        return PlainTextResponse("That was sent from another site, so it was not accepted.", status_code=403)
+    return await call_next(request)
+
+
 app.mount("/static", StaticFiles(directory=os.path.join(HERE, "static")), name="static")
 env = Environment(loader=FileSystemLoader(os.path.join(HERE, "templates")), autoescape=select_autoescape(["html"]))
 env.globals.update(LEVEL_WORDS=LEVEL_WORDS, MEMBERS=MEMBERS, CURRENCY=CURRENCY,
@@ -119,12 +127,12 @@ def sign(s):
 def set_session(resp, member):
     exp = int(time.time()) + 30 * 86400
     v = f"{member}:{exp}"
-    resp.set_cookie("pixie_s", f"{v}:{sign(v)}", max_age=30 * 86400, httponly=True, samesite="lax", secure=bool(PUBLIC_URL.startswith("https")))
+    resp.set_cookie("elvin_s", f"{v}:{sign(v)}", max_age=30 * 86400, httponly=True, samesite="lax", secure=bool(PUBLIC_URL.startswith("https")))
 
 
 def who(request: Request):
     """Returns (member_key, is_guest). Guests get a stable cookie id."""
-    c = request.cookies.get("pixie_s", "")
+    c = request.cookies.get("elvin_s", "")
     parts = c.split(":")
     if len(parts) == 3 and sign(f"{parts[0]}:{parts[1]}") == parts[2] and int(parts[1]) > time.time() and parts[0] in MEMBERS:
         return parts[0], False
@@ -154,13 +162,13 @@ def guest_allow(request, what):
 
 def my_jobs(request):
     """Job ids this browser started, kept in a signed cookie. Used for guests, who have no account."""
-    ids, _, sig = request.cookies.get("pixie_mine", "").rpartition(":")
+    ids, _, sig = request.cookies.get("elvin_mine", "").rpartition(":")
     return ids.split(".") if ids and hmac.compare_digest(sign(ids), sig) else []
 
 
 def remember_job(request, resp, jid):
     ids = ".".join(([jid] + my_jobs(request))[:20])
-    resp.set_cookie("pixie_mine", f"{ids}:{sign(ids)}", max_age=7 * 86400, httponly=True, samesite="lax", secure=PUBLIC_URL.startswith("https"))
+    resp.set_cookie("elvin_mine", f"{ids}:{sign(ids)}", max_age=7 * 86400, httponly=True, samesite="lax", secure=PUBLIC_URL.startswith("https"))
     return resp
 
 
@@ -192,7 +200,7 @@ def landing(request: Request):
 
 
 AGE_WORDS = {"": "Rather not say", "little": "Under 6", "child": "6 to 12", "teen": "13 to 19", "adult": "20 to 59", "older": "60 or over"}
-STYLE_WORDS = {"": "Let Pixie choose for each app", "storybook": "Illustrated and playful", "atlas": "Like a magazine, with photographs", "studio": "Plain and compact"}
+STYLE_WORDS = {"": "Let Elvin choose for each app", "storybook": "Illustrated and playful", "atlas": "Like a magazine, with photographs", "studio": "Plain and compact"}
 
 
 def profile(member):
@@ -218,7 +226,7 @@ def about_me(request: Request):
 @app.post("/me")
 def save_me(request: Request, age: str = Form(""), about: str = Form(""), style: str = Form(""), text: str = Form("")):
     member, guest = who(request)
-    page = "x-pixie" not in request.headers  # sent by the form itself, when the page's script did not run
+    page = "x-elvin" not in request.headers  # sent by the form itself, when the page's script did not run
     if guest:
         return RedirectResponse("/auth/login", status_code=303) if page else JSONResponse({"error": "You are signed out, so this was not saved. Sign in again, then save."}, status_code=401)
     try:
@@ -229,10 +237,16 @@ def save_me(request: Request, age: str = Form(""), about: str = Form(""), style:
     return RedirectResponse("/me?saved=1", status_code=303) if page else JSONResponse({"ok": True})
 
 
+ABOUT_MAX = 1500
+
+
 def save_profile(member, age="", about="", style="", text=""):
     with db() as c:
         c.execute("INSERT OR REPLACE INTO profiles(member,age,about,style,text,updated) VALUES(?,?,?,?,?,?)",
-                  (member, age if age in AGE_WORDS else "", re.sub(r"\s+", " ", about).strip()[:600], style if style in STYLE_WORDS else "", "large" if text == "large" else "", now()))
+                  (member, age if age in AGE_WORDS else "", re.sub(r"[^\S\n]+", " ", re.sub(r"\n{3,}", "\n\n", about.replace("\r", ""))).strip()[:ABOUT_MAX], style if style in STYLE_WORDS else "", "large" if text == "large" else "", now()))
+
+
+NOT_YOURS = "Only the person who asked for this app, and the family admin, can open this page. If that is you, sign in first."
 
 
 def try_page(request, job=None):
@@ -240,11 +254,11 @@ def try_page(request, job=None):
     member, guest = who(request)
     with db() as c:
         apps = [dict(r) for r in c.execute("SELECT slug, title, description FROM apps WHERE owner=? ORDER BY created DESC", (member,))] if not guest else []
-        rows = [dict(r) for r in c.execute("SELECT id, kind, owner, status, request, result, created FROM jobs WHERE owner=? ORDER BY created DESC LIMIT ?", (member, 500 if guest else 8))]
+        rows = [dict(r) for r in c.execute("SELECT id, kind, owner, status, request, result, created FROM jobs WHERE owner=? ORDER BY created DESC LIMIT ?", (member, 500 if guest else 12))]
     recent = []
-    for r in [x for x in rows if may_see(request, x)][:8]:
+    for r in [x for x in rows if may_see(request, x)][:12]:
         req, res = json.loads(r["request"] or "{}"), json.loads(r["result"] or "{}")
-        recent.append({"id": r["id"], "kind": r["kind"], "title": (req.get("file") or req.get("text") or "")[:70], "status": r["status"],
+        recent.append({"id": r["id"], "kind": r["kind"], "title": textwrap.shorten(req.get("file") or req.get("text") or "", 74, placeholder="…"), "status": r["status"],
                        "level": (res.get("verdict") or {}).get("level")})
     return render("try.html", request, apps=apps, recent=recent, start=job["id"] if job else "", known=bool(profile_text(member)))
 
@@ -260,15 +274,15 @@ def login(request: Request):
     challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
     state = secrets.token_urlsafe(16)
     resp = RedirectResponse(svc.workos_authorize_url(PUBLIC_URL + "/auth/callback", challenge, state), status_code=302)
-    resp.set_cookie("pixie_pkce", f"{verifier}:{state}", max_age=600, httponly=True, samesite="lax")
+    resp.set_cookie("elvin_pkce", f"{verifier}:{state}", max_age=600, httponly=True, samesite="lax")
     return resp
 
 
 @app.get("/auth/callback")
 def callback(request: Request, code: str = "", state: str = "", error: str = ""):
-    pk = request.cookies.get("pixie_pkce", "").split(":")
+    pk = request.cookies.get("elvin_pkce", "").split(":")
     if error or len(pk) != 2 or pk[1] != state or not code:
-        return render("message.html", request, title="Sign-in did not complete", text=error or "Please try again.")
+        return render("message.html", request, title="Sign-in did not complete", text="Nothing was changed. Press Family sign-in to try again, or carry on as a guest.")
     st, d = svc.workos_exchange(code, pk[0])
     if st != 200:
         event("signin_failed", "guest", {"status": st, "error": str(d.get("error") or d.get("code") or "")[:80]})
@@ -279,7 +293,7 @@ def callback(request: Request, code: str = "", state: str = "", error: str = "")
         return render("message.html", request, title="This email is not in the family", text="Only the three family members can sign in. Guests can still use the page without signing in.")
     resp = RedirectResponse("/try", status_code=302)
     set_session(resp, member)
-    resp.delete_cookie("pixie_pkce")
+    resp.delete_cookie("elvin_pkce")
     event("signin", member, {"email": email})
     return resp
 
@@ -287,12 +301,12 @@ def callback(request: Request, code: str = "", state: str = "", error: str = "")
 @app.get("/auth/logout")
 def logout():
     resp = RedirectResponse("/", status_code=302)
-    resp.delete_cookie("pixie_s")
+    resp.delete_cookie("elvin_s")
     return resp
 
 
 # ------------------------------------------------------------------ voice
-@app.post("/pixie/voice")
+@app.post("/elvin/voice")
 async def voice(request: Request, audio: UploadFile = File(...)):
     member, _ = who(request)
     data = await audio.read()
@@ -300,7 +314,7 @@ async def voice(request: Request, audio: UploadFile = File(...)):
     return JSONResponse({"transcript": text, "error": err})
 
 
-@app.post("/pixie/voice-fill")
+@app.post("/elvin/voice-fill")
 async def voice_fill(request: Request, audio: UploadFile = File(...), fields: str = Form("[]")):
     member, _ = who(request)
     data = await audio.read()
@@ -319,7 +333,7 @@ async def voice_fill(request: Request, audio: UploadFile = File(...), fields: st
     return JSONResponse({"transcript": text, "values": values})
 
 
-@app.get("/pixie/speak")
+@app.get("/elvin/speak")
 def speak(text: str, response: Response):
     key = hashlib.sha256(text.encode()).hexdigest()[:24]
     p = os.path.join(DATA, "audio", key + ".mp3")
@@ -331,16 +345,25 @@ def speak(text: str, response: Response):
     return FileResponse(p, media_type="audio/mpeg")
 
 
+@app.exception_handler(404)
+async def not_found(request: Request, exc):
+    if "text/html" in request.headers.get("accept", "") and not request.url.path.startswith(("/a/", "/x/", "/pv/")):
+        r = render("message.html", request, title="There is no page here", text="The address may be mistyped, or the page has been removed.")
+        r.status_code = 404
+        return r
+    return JSONResponse({"detail": "Not Found"}, status_code=404)
+
+
 # ------------------------------------------------------------------ checks
 def talk(request, member, guest, text, history):
     """Anything that is not plainly a check, an app or an offer goes to the model, with the facts this person may know. It answers, or says which of the two it is."""
     if not spend("chat-" + (guest_key(request) if guest else member), 1, 25 if guest else 200) or guest and not spend("chat-guests", 1, 400):
-        return None
+        return {"do": "limit"}
     try:
-        said = [{"who": "you" if h.get("who") == "pixie" else "person", "text": str(h.get("text") or "")[:600]} for h in json.loads(history or "[]")[-10:]]
+        said = [{"who": "you" if h.get("who") == "elvin" else "person", "text": str(h.get("text") or "")[:600]} for h in json.loads(history or "[]")[-10:]]
     except (ValueError, AttributeError, TypeError):
         said = []
-    facts = {"today": datetime.now(TZ).strftime("%A %d %B %Y, %H:%M"), "signed_in": not guest}
+    facts = {"today": datetime.now(TZ).strftime("%A %d %B %Y, %H:%M"), "signed_in": not guest, "links_that_work": ["signin"] if guest else ["about"] + (["board"] if MEMBERS[member].get("admin") else [])}
     if guest:
         facts["note"] = "A guest. Nothing is known about them except this conversation. Guests may make one app a day, and it is deleted after a day."
     else:
@@ -352,7 +375,7 @@ def talk(request, member, guest, text, history):
             req, res = json.loads(j["request"] or "{}"), json.loads(j["result"] or "{}")
             recent.append({"when": j["created"][:16].replace("T", " "), "what": "asked for an app" if j["kind"] == "make" else "checked something", "asked": str(req.get("text") or req.get("file") or "")[:160], "outcome": res.get("level_word") or ("built" if j["status"] == "done" else j["status"]), **({"why": str(res["error"])[:250]} if res.get("error") and j["kind"] == "make" else {})})
         facts.update({"family_role": MEMBERS[member]["name"], "about_them": profile_text(member) or "They have not filled in the About you page.", "their_apps": apps, "recent": recent,
-                      "kept": "I keep what they write in About you, their apps, and what they asked me to check or build. " + ("They are the family admin and can see the family board." if MEMBERS[member].get("admin") else "Other members cannot see it, but the family admin sees a board of checks and apps."),
+                      "kept": "I keep what they write in About you, their apps, and what they asked me to check or build. " + ("They are the family admin and can see the family board." if MEMBERS[member].get("admin") else "Other members cannot see it, but the family admin sees a board of checks and apps.") + " If something dangerous reaches two members, the second is told that someone in the family was sent it too, without saying who.",
                       "documents": "I only open their documents folder for an app that needs it. I do not read it for this conversation."})
     try:
         st, d = svc.builder("/chat", {"text": text[:4000], "history": said, "facts": facts}, timeout=60)
@@ -381,8 +404,8 @@ def talk(request, member, guest, text, history):
         if fact.lower() not in (p.get("about") or "").lower():
             about, old = p.get("about") or "", str(d.get("replaces") or "").strip()
             if len(old) > 3 and old in about:  # an outdated sentence gives way to the new one
-                about = re.sub(r"\s+", " ", about.replace(old, " ", 1))
-            if len(about.strip()) + len(fact) + 1 > 600:  # the box is full, so say so and keep what they wrote
+                about = re.sub(r" {2,}", " ", about.replace(old, " ", 1))
+            if len(about.strip()) + len(fact) + 1 > ABOUT_MAX:  # the box is full, so say so and keep what they wrote
                 d["reply"] = "I could not save that, because your About you page is full. You can shorten it there, then tell me again."
             else:
                 save_profile(member, p.get("age") or "", (about.strip() + " " + fact).strip(), p.get("style") or "", p.get("text") or "")
@@ -398,11 +421,16 @@ async def ask(request: Request, text: str = Form(""), prev: str = Form(""), hist
     data = await upload.read() if upload and upload.filename else b""
     if len(data) > MAX_UPLOAD:
         return JSONResponse({"state": "reply", "reply": "That file is over 20 MB. Please send a smaller one."})
+    if upload and upload.filename and not data:
+        return JSONResponse({"state": "reply", "reply": "That file is empty, so there is nothing to look at. Try attaching it again."})
     name = re.sub(r"[^A-Za-z0-9._-]", "_", upload.filename)[-80:] if data else None
     r = route(text[:20000], name, prev[:4000])
     if r.get("talk"):
         t = await run_in_threadpool(talk, request, member, guest, text, history[:20000])
-        if t and t["do"] == "make":
+        if t and t["do"] == "limit":
+            if r["do"] == "ask":
+                return JSONResponse({"state": "limit", "reply": "That is all the questions I can answer today. " + ("Family members can sign in and carry on. " if guest else "") + "You can still paste something to check, or describe an app."})
+        elif t and t["do"] == "make":
             r = {"do": "make", "text": t["request"] or text}
         elif t and t["do"] == "check":
             r = r if r["do"] == "check" else {"do": "check", "kind": classify_input(text, None), "text": text[:20000]}
@@ -421,7 +449,7 @@ async def ask(request: Request, text: str = Form(""), prev: str = Form(""), hist
     if guest:
         ok, msg = guest_allow(request, kind)
         if not ok:
-            return JSONResponse({"state": "reply", "reply": msg})
+            return JSONResponse({"state": "limit", "reply": msg})
     jid = uuid.uuid4().hex[:10]
     if kind == "make":
         req, step = {"text": r["text"][:2000]}, "understanding the request"
@@ -472,7 +500,9 @@ def run_check(jid, member, req):
     finally:
         threading.Thread(target=lambda: _destroy(sprite), daemon=True).start()
     job_update(jid, step="writing the answer")
-    result["memory"] = memory_lookup(kind, result, member)
+    words = result.pop("text_read", "") or ""
+    read_signs(kind, result, words)
+    result["memory"] = memory_lookup(kind, result, member, words)
     result["spoken"] = narrate(kind, result, member)
     result["level_word"] = LEVEL_WORDS.get(result["verdict"]["level"], "")
     result["seconds_total"] = round(time.time() - t0, 1)
@@ -480,7 +510,7 @@ def run_check(jid, member, req):
     result["sealed"] = sealed
     job_update(jid, status="done", result=result, finished=now(), seconds=result["seconds_total"])
     event("check", member, {"kind": kind, "level": result["verdict"]["level"], "job": jid}, result["seconds_total"])
-    memory_store(jid, kind, result, member)
+    memory_store(jid, kind, result, member, words)
     if result["verdict"]["level"] == "danger" and member in ("dad", "mum"):
         alert_son(member, kind, result, jid)
 
@@ -492,40 +522,80 @@ def _destroy(sprite):
         pass
 
 
-def memory_text(kind, result):
+SIGNS = {  # what the reader can report, how serious code takes it, and the words shown
+    "asks_secret": ("danger", "it asks you to hand over a code, PIN, password or card number. No bank or company needs that"),
+    "pay_first": ("danger", "it promises you something but wants money from you first"),
+    "remote_control": ("danger", "it wants you to install something or share your screen, which lets a stranger use your device"),
+    "keep_secret": ("danger", "it tells you to keep it from your family or your bank"),
+    "speaks_to_checker": ("caution", "it holds instructions meant for a checking program, not for you"),
+    "threat": ("caution", "it threatens a loss unless you act fast"),
+    "too_good": ("caution", "it promises more than honest offers do"),
+    "asks_money": ("caution", "it asks you to send money"),
+    "known_person_new_contact": ("caution", "it says it is someone you know, on a new number. Call them on the number you already have"),
+    "move_chat": ("caution", "it wants to move you to a private chat"),
+}
+RANK = {"clear": 0, "unknown": 1, "caution": 2, "danger": 3}
+
+
+def read_signs(kind, result, words):
+    """Code rules know some wording in some languages. The model reads the same words in any language and answers fixed yes or no questions.
+    Code then decides, and this can only raise the level, so a message that fools the reader still gets the verdict the rules gave it."""
+    if kind == "url" or len(words.strip()) < 12:
+        return
+    st, d = svc.builder("/read", {"text": words[:6000]}, timeout=45)
+    signs = d.get("signs") if st == 200 and isinstance(d, dict) else None
+    if not isinstance(signs, dict):
+        return
+    on = [k for k in SIGNS if signs.get(k) is True]
+    v = result["verdict"]
+    level = max([SIGNS[k][0] for k in on], key=RANK.get, default="clear")
+    if "asks_money" in on and ("known_person_new_contact" in on or "threat" in on):
+        level = "danger"
+    if RANK[level] > RANK.get(v.get("level"), 1) or on and v.get("level") in ("caution", "danger"):
+        said = [SIGNS[k][1] for k in on][:3]
+        old = [r for r in v.get("reasons") or [] if RANK.get(v.get("level"), 1) >= 2 and r != "uses pressure wording" and not ("asks_secret" in on and ("mentions a" in r))]
+        v["reasons"] = old + said if RANK.get(v.get("level"), 1) >= RANK[level] else said + old
+        v["level"] = max(v.get("level") or "unknown", level, key=RANK.get)
+
+
+def memory_text(kind, result, words=""):
+    """What makes this one recognisable: its address, sender and own words. Numbers are masked, so no code or account is kept."""
     bits = [kind]
     for k in ("final_host", "host", "from_addr", "subject", "title", "decoded"):
         if result.get(k):
             bits.append(str(result[k])[:120])
     if result.get("payment"):
         bits.append("payment to " + str(result["payment"].get("payee_name") or result["payment"].get("payee_id") or ""))
-    bits += result.get("verdict", {}).get("reasons", [])[:3]
+    if words.strip():
+        bits.append(re.sub(r"\d", "0", re.sub(r"\s+", " ", words))[:400])
     return " | ".join(bits)
 
 
-def memory_lookup(kind, result, member):
+def memory_lookup(kind, result, member, words=""):
     if member not in MEMBERS:  # a stranger must never learn what the family was sent
         return []
     try:
-        hits = svc.recall(list(MEMBERS), memory_text(kind, result), top_k=3)
-        hits = [h for h in hits if (h.get("score") or 0) > 0.55]
-        return [{"owner": h.get("owner"), "when": h.get("when"), "level": h.get("level"), "text": (h.get("text") or "")[:160]} for h in hits]
+        hits = [h for h in svc.recall(list(MEMBERS), memory_text(kind, result, words), top_k=6) if (h.get("score") or 0) > 0.55 and h.get("kind") != "app"]
+        # their own past checks in full. Of anyone else's, only that something dangerous like it reached the family, never who or what
+        mine = [{"who": "you", "when": h.get("when"), "level": h.get("level"), "text": (h.get("text") or "")[:160]} for h in hits if h.get("owner") == member]
+        others = [{"who": "someone in your family", "when": h.get("when"), "level": "danger"} for h in hits if h.get("owner") != member and h.get("level") == "danger"]
+        return mine[:2] + others[:1]
     except Exception:
         return []
 
 
-def memory_store(jid, kind, result, member):
+def memory_store(jid, kind, result, member, words=""):
     if member not in MEMBERS:
         return
     try:
-        svc.remember(member, jid, memory_text(kind, result), {"kind": kind, "owner": member, "level": result["verdict"]["level"], "when": now()[:10]})
+        svc.remember(member, jid, memory_text(kind, result, words), {"kind": kind, "owner": member, "level": result["verdict"]["level"], "when": now()[:10]})
     except Exception:
         pass
 
 
 def narrate(kind, result, member):
     v = result.get("verdict", {})
-    facts = {"verdict": v.get("level"), "reasons": v.get("reasons"), "kind": kind, "site": result.get("final_host") or result.get("host"),
+    facts = {"verdict": v.get("level"), "reasons": v.get("reasons"), "kind": KIND_WORDS.get("text" if kind == "email" and not result.get("from_addr") else kind, "message"), "asks_for": result.get("asks_for"), "site": result.get("final_host") or result.get("host"),
              "payment": result.get("payment"), "app": result.get("app"), "sender": result.get("from_addr"), "subject": result.get("subject"),
              "seen_before": result.get("memory"), "details": result.get("details")}
     st, d = svc.builder("/narrate", {"facts": facts}, timeout=60)
@@ -540,15 +610,15 @@ def narrate(kind, result, member):
         body = bill + (f". {body[0].upper() + body[1:]}" if body else "")
     if result.get("memory"):
         m = result["memory"][0]
-        body += f". {MEMBERS.get(m.get('owner'), {}).get('name', 'Someone')} was sent something like this on {m.get('when')}"
+        body += f". {'You checked' if m.get('who') == 'you' else 'Someone in your family was sent'} something like this on {m.get('when')}"
     return f"{head}. {body[0].upper() + body[1:]}.".replace("..", ".") if body else f"{head}."
 
 
 def alert_son(member, kind, result, jid):
     son = MEMBERS["son"]["email"]
-    text = f"{MEMBERS[member]['name']} was sent a {kind} that Pixie marked as dangerous.\n\n{result.get('spoken')}\n\nVerdict page: {PUBLIC_URL}/check/{jid}\n\nPixie does not include the message itself."
+    text = f"{MEMBERS[member]['name']} was sent a {kind} that Elvin marked as dangerous.\n\n{result.get('spoken')}\n\nVerdict page: {PUBLIC_URL}/check/{jid}\n\nElvin does not include the message itself."
     try:
-        svc.mail_send(son, f"Pixie: dangerous {kind} sent to {MEMBERS[member]['name']}", text)
+        svc.mail_send(son, f"Elvin: dangerous {kind} sent to {MEMBERS[member]['name']}", text)
     except Exception:
         pass
     event("alert", member, {"to": "son", "kind": kind, "job": jid})
@@ -568,8 +638,9 @@ def job_json(request: Request, jid: str):
     if not j or not may_see(request, j):
         return JSONResponse({"status": "missing"}, status_code=404)
     j["request"] = json.loads(j["request"]) if j.get("request") else {}
-    for m in (j["result"] or {}).get("memory") or []:
-        m["who"] = MEMBERS.get(m.get("owner"), {}).get("name", "a guest")
+    for m in (j["result"] or {}).get("memory") or []:  # rows saved before this rule named the member
+        if m.get("who") != "you":
+            m["who"] = "someone in your family"
     return JSONResponse(j)
 
 
@@ -649,7 +720,8 @@ def static_scan(files):
 
 
 def app_sprite_name(owner, slug):
-    return f"hm-x-app-{owner}-{slug}"[:60]
+    """A name can never be used twice, even after a deletion, so each one ends in something new."""
+    return f"hm-x-app-{owner}-{slug}"[:55].rstrip("-") + "-" + uuid.uuid4().hex[:4]
 
 
 COPY_DB = """python3 - <<'P'
@@ -667,7 +739,7 @@ P"""
 def run_app_checks(sprite, checks, base=""):
     """The checks add rows. They run between a copy of the data and putting that copy back, so none of them stay."""
     saved = "ok" in S.exec(sprite, COPY_DB % "save", timeout_ms=30000)["stdout"]
-    if not saved and svc.http("GET", svc.app_url(sprite) + "/pixie/about", timeout=40)[0] == 200:
+    if not saved and svc.http("GET", svc.app_url(sprite) + "/elvin/about", timeout=40)[0] == 200:
         saved = "ok" in S.exec(sprite, COPY_DB % "save", timeout_ms=30000)["stdout"]
         if not saved:
             return ["the app's data could not be copied, so its checks were not run"]
@@ -682,9 +754,9 @@ def _app_checks(sprite, checks, base=""):
     """Code decides. Returns list of error strings."""
     url = svc.app_url(sprite)
     errs = []
-    st, d = svc.http("GET", url + "/pixie/about", timeout=40)
+    st, d = svc.http("GET", url + "/elvin/about", timeout=40)
     if st != 200:
-        return [f"the app did not start (GET /pixie/about -> {st}): {json.dumps(d)[:300]}"]
+        return [f"the app did not start (GET /elvin/about -> {st}): {json.dumps(d)[:300]}"]
     for i, ch in enumerate(checks or []):
         m = (ch.get("method") or "GET").upper()
         path = ch.get("path") or "/"
@@ -730,7 +802,7 @@ def refresh_kit(sprite):
     for sub_ in ("", "lib"):
         for n in os.listdir(os.path.join(kit, sub_)):
             f = os.path.join(kit, sub_, n)
-            if os.path.isfile(f) and not n.endswith((".md", ".pyc")) and (not sub_ or n not in have):
+            if os.path.isfile(f) and not n.endswith((".md", ".pyc")) and (not sub_ or n not in have or n.endswith((".js", ".css")) and os.path.getsize(f) < 60000):
                 S.write_file(sprite, os.path.join("/home/sprite/app/kit", sub_, n), open(f, "rb").read())
 
 
@@ -750,7 +822,7 @@ def start_app_service(sprite, owner, needs_docs, web=None):
     wanted = {"hm-app", f"hm-owner-{owner if owner in MEMBERS else 'guest'}"} | ({f"hm-docs-{owner}"} if "DOCS_URL" in env_ else set())
     if {l for l in S.get(sprite).get("labels") or [] if l.startswith("hm-")} != wanted:
         raise RuntimeError(f"{sprite} has the wrong labels, so it was not started")
-    S.put_service(sprite, "http", 8080, shell="python3 /home/sprite/app/kit/serve.py", env=env_, description="Pixie family app")
+    S.put_service(sprite, "http", 8080, shell="python3 /home/sprite/app/kit/serve.py", env=env_, description="Elvin family app")
     S.restart_service(sprite, "http")  # the same settings alone do not reload the code
 
 
@@ -786,11 +858,11 @@ def settle_plan(spec, owner, request_text, had_docs=False):
     return spec
 
 
-BROWSER_TEST = "cd /home/sprite/job && rm -f app/shot.jpg && python3 /home/sprite/check/apptest.py /home/sprite/job/app /home/sprite/appkit"
+BROWSER_TEST = "cd /home/sprite/job && rm -f app/*.jpg && python3 /home/sprite/check/apptest.py /home/sprite/job/app /home/sprite/appkit"
 
 
 def browser_test(tester, files, web, data_from=None):
-    """Opens the app in a real browser on a separate throwaway computer. Returns (errors, first screen as base64)."""
+    """Opens the app in a real browser on a separate throwaway computer. Returns (errors, first screen, all screens) with the pictures as base64."""
     base = "/home/sprite/job/app"
     S.write_file(tester, f"{base}/versions/v1/app.py", files["app_py"])
     S.write_file(tester, f"{base}/versions/v1/page.html", files["page_html"])
@@ -802,11 +874,18 @@ def browser_test(tester, files, web, data_from=None):
         if b:
             S.write_file(tester, f"{base}/data/app.db", base64.b64decode(b))
             S.exec(tester, f"sudo chown -R sprite:sprite {base}", timeout_ms=30000)
-    r = S.exec(tester, BROWSER_TEST, env={"WEB_HOSTS": ",".join(web or []), "CURRENCY": CURRENCY}, timeout_ms=280000)
+    r = S.exec(tester, BROWSER_TEST, env={"WEB_HOSTS": ",".join(web or []), "CURRENCY": CURRENCY}, timeout_ms=400000)
     line = (r["stdout"].strip().splitlines() or [""])[-1]
     errs = json.loads(line)["errors"] if line.startswith("{") else ["the browser test did not finish: " + (r["stderr"] or r["stdout"])[-200:]]
-    shot = S.exec(tester, f"base64 -w0 {base}/shot.jpg 2>/dev/null", timeout_ms=30000)["stdout"].strip()
-    return errs, shot or None
+    shot, look = [S.exec(tester, f"base64 -w0 {base}/{n}.jpg 2>/dev/null", timeout_ms=30000)["stdout"].strip() or None for n in ("shot", "look")]
+    return errs, shot, look
+
+
+def look_over(spec, look):
+    """The builder looks at the tested screens. Only plain breakage comes back, and no answer counts as nothing wrong."""
+    st, d = svc.builder("/look", {"spec": {k: spec.get(k) for k in ("title", "plan", "audience", "style", "design")}, "image": look}, timeout=90)
+    seen = d.get("broken") if st == 200 and isinstance(d, dict) else None
+    return ["looking at the screens: " + str(x)[:300] for x in seen[:4]] if isinstance(seen, list) else []
 
 
 COPY_OUT = """python3 - <<'P'
@@ -829,7 +908,7 @@ def build(spec, target, version, owner, tid, step, previous=None, change=None):
     st, files = svc.builder("/page" if opened else "/code", body, timeout=1200)
     if st != 200:
         raise Plain(files.get("error")) if st == 422 else RuntimeError("the builder could not write the app: " + json.dumps(files)[:200])
-    tester, shot, attempt = None, None, 0
+    tester, shot, attempt, best, looked = None, None, 0, None, False
     try:
         if opened:
             tester = f"hm-x-check-app-{tid}"
@@ -840,13 +919,21 @@ def build(spec, target, version, owner, tid, step, previous=None, change=None):
         while True:
             if files.get("page_html"):
                 files["page_html"] = openpage.dress(files["page_html"], spec)
-            err, image = static_scan(files), None
+            err, image, look = static_scan(files), None, None
             if err:
                 errs = [err]
             elif opened:
                 step("starting it and trying it in a real browser" + (f" (repair {attempt})" if attempt else ""))
-                errs, image = browser_test(tester, files, spec["web"], target if previous else None)
+                errs, image, look = browser_test(tester, files, spec["web"], target if previous else None)
                 shot = image or shot
+                if not errs and look and not looked and attempt < 2:
+                    looked = True
+                    step("looking over the finished screens")
+                    errs = look_over(spec, look)
+                    if errs:  # it works, so it is kept in case the touch-up goes wrong
+                        best = (json.loads(json.dumps(files)), shot)
+                        event("look", owner, {"job": tid, "saw": errs})
+                        image = look
             else:
                 errs = []
             if not errs:
@@ -856,9 +943,14 @@ def build(spec, target, version, owner, tid, step, previous=None, change=None):
                 start_app_service(target, owner, spec["needs_docs"], spec["web"])
                 step("starting it and running the checks" + (f" (repair {attempt})" if attempt else ""))
                 time.sleep(2)
-                errs = run_app_checks(target, [] if opened else files.get("checks"))
+                errs = run_app_checks(target, [] if spec["engine"] == "open" else files.get("checks"))
             if not errs:
                 return files, attempt + 1, shot
+            if best and looked and attempt >= 2:
+                files, shot = best
+                best, attempt = None, attempt + 1
+                opened = False  # already tried in the browser
+                continue
             if attempt >= 2:
                 break
             attempt += 1
@@ -868,9 +960,15 @@ def build(spec, target, version, owner, tid, step, previous=None, change=None):
                 fix["image"] = image
             st, fixed = svc.builder("/page-repair" if opened else "/repair", fix, timeout=1200)
             if st != 200:
-                break
+                if not best:
+                    break
+                files, shot = best
+                best, opened, attempt = None, False, 2
+                continue
             files = fixed
         event("checks_failed", owner, {"job": tid, "errors": errs[:4]})
+        if errs and all(e.startswith("live data") for e in errs if not e.startswith("also seen")):
+            raise Plain("I wrote the app, but " + (", ".join(openpage.data_hosts(spec["web"])[:3]) or "the site it needs") + " did not give it usable answers when I tested it. I do not hand over apps that fail. Try again later, or ask for it with another source.")
         raise Plain("I wrote the app, but it did not pass its own test, even after I repaired it. I do not hand over apps that fail. Try again, or describe a simpler first version.")
     finally:
         if tester:
@@ -932,6 +1030,15 @@ def make_page(request: Request, jid: str):
     if not j or not may_see(request, j):
         return render("message.html", request, title="Not available", text="That job does not exist, or it belongs to someone else.")
     return try_page(request, j)
+
+
+def own_app(request, slug):
+    """An app this person may change or delete. Opening a guest app takes its address, controlling it takes the browser that made it."""
+    member, guest = who(request)
+    a = get_app(slug, member)
+    if a and guest and not any(((job_get(j) or {}).get("result") or {}).get("slug") == slug for j in my_jobs(request)):
+        return None
+    return a
 
 
 def get_app(slug, member):
@@ -1032,7 +1139,7 @@ def app_speak(a, body):
     return 200, open(p, "rb").read(), "audio/mpeg"
 
 
-def app_make(a, d, prompt):
+def app_make(a, d, prompt, image=None):
     """Starts one answer in a shape the app chose."""
     if len(json.dumps(d["shape"])) > 6000:
         return 400, {"error": "The shape of the answer is too long."}
@@ -1047,7 +1154,7 @@ def app_make(a, d, prompt):
 
     def work():
         try:
-            st, out = svc.builder("/assist", {"title": a["title"], "prompt": prompt, "shape": d["shape"], "reader": openpage.reader(json.loads(a.get("plan") or "{}"))}, timeout=600)
+            st, out = svc.builder("/assist", {"title": a["title"], "prompt": prompt, "shape": d["shape"], "image": image, "reader": openpage.reader(json.loads(a.get("plan") or "{}"))}, timeout=600)
             job["out"] = (200, {"data": out["data"]}) if st == 200 else (502, {"error": out.get("error") if st == 422 else "That could not be made this time. Try again, or say it another way."})
         except Exception:
             job["out"] = (502, {"error": "That could not be made this time. Try again."})
@@ -1067,14 +1174,14 @@ def app_ai(a, body, job=None):
     prompt = str(d.get("prompt") or "").strip()[:50000 if d.get("shape") else 12000]
     if not prompt:
         return 400, {"error": "Nothing was asked."}
-    if d.get("shape"):
-        return app_make(a, d, prompt)
     image = None
     if d.get("image"):
         m = re.fullmatch(r"data:image/jpeg;base64,([A-Za-z0-9+/=]{100,3000000})", d["image"])
         if not m:
             return 400, {"error": "That picture could not be read."}
         image = m.group(1)
+    if d.get("shape"):
+        return app_make(a, d, prompt, image)
     if not spend(a["slug"], 1, 15 if a["owner"] == "guest" else 80):
         return 429, {"error": "This app has used its AI for today. It works again tomorrow."}
     st, out = svc.builder("/assist", {"title": a["title"], "prompt": prompt, "json": bool(d.get("json")), "image": image, "reader": openpage.reader(json.loads(a.get("plan") or "{}"))}, timeout=120)
@@ -1119,7 +1226,7 @@ def send_reminders():
             c.execute("UPDATE reminders SET at=?, last=? WHERE id=?", (nxt.isoformat(timespec="minutes"), now(), r["id"])) if r["every"] else c.execute("DELETE FROM reminders WHERE id=?", (r["id"],))
         to = MEMBERS.get(r["member"], {}).get("email")
         if to:
-            svc.mail_send(to, f"{r['title']}: {re.sub(chr(10), ' ', r['text'])[:80]}", f"{r['text']}\n\nFrom your app {r['title']}: {PUBLIC_URL}/a/{r['slug']}/\n\nPixie, the family's computer.")
+            svc.mail_send(to, f"{r['title']}: {re.sub(chr(10), ' ', r['text'])[:80]}", f"{r['text']}\n\nFrom your app {r['title']}: {PUBLIC_URL}/a/{r['slug']}/\n\nElvin, the family's computer.")
             sent += 1
     return sent
 
@@ -1134,22 +1241,22 @@ def open_app_call(token, method, path, query, body, ctype):
         return 403, b'{"error":"This page has expired. Go back and open the app again."}', "application/json"
     a, sprite, plan, live, member = who_
     if method == "POST" and a["owner"] == "sample":
-        return 403, b'{"error":"This is a sample, so nothing is saved. Ask Pixie to make one for you."}', "application/json"
+        return 403, b'{"error":"This is a sample, so nothing is saved. Ask Elvin to make one for you."}', "application/json"
     if path == "api/speak" and method == "POST":
         try:
-            return app_speak(a, body) if plan.get("voice") else (403, b'{"error":"This app was not made to read aloud. Ask Pixie to add it."}', "application/json")
+            return app_speak(a, body) if plan.get("voice") else (403, b'{"error":"This app was not made to read aloud. Ask Elvin to add it."}', "application/json")
         except (ValueError, TypeError, AttributeError):
             return 400, b'{"error":"That did not work."}', "application/json"
     if path in ("api/ai", "api/remind"):
         if not plan.get(path[4:]):
-            st, out = 403, {"error": "This app was not made with that. Ask Pixie to add it."}
+            st, out = 403, {"error": "This app was not made with that. Ask Elvin to add it."}
         else:
             try:
                 st, out = app_ai(a, body, parse_qs(query).get("job", [None])[0] if method == "GET" else None) if path == "api/ai" else app_remind(a, member, method, body, bool(live))
             except (ValueError, TypeError, AttributeError):
                 st, out = 400, {"error": "That did not work."}
         return st, json.dumps(out).encode(), "application/json"
-    st, data, kind = svc.fetch(method, svc.app_url(sprite) + "/" + quote(path) + (("?" + query) if query else ""), body if method == "POST" else None, {"content-type": ctype}, timeout=60)
+    st, data, kind = svc.fetch(method, svc.app_url(sprite) + "/" + quote(path) + (("?" + query) if query else ""), body if method == "POST" else None, {"content-type": ctype}, timeout=95)
     if st == 0:
         return 503, b'{"error":"The app is waking up. Try again in a few seconds."}', "application/json"
     return st, data, kind
@@ -1176,16 +1283,19 @@ async def app_proxy(request: Request, slug: str, path: str):
     member, guest = who(request)
     a = find_app(slug, member, guest)
     if a and a["owner"] == "sample" and request.method != "GET":
-        return RedirectResponse(f"/a/{slug}/?msg=" + quote("This is a sample, so nothing is saved. Ask Pixie to make one for you."), status_code=303)
+        return RedirectResponse(f"/a/{slug}/?msg=" + quote("This is a sample, so nothing is saved. Ask Elvin to make one for you."), status_code=303)
     if not a:
         return render("message.html", request, title="Not your app", text="Only the member who asked for this app, and the family admin, can open it.")
-    return await proxy_page(request, a["sprite"], path, f"/a/{slug}", ("a", slug, member, a["title"], "/try"))
+    page = await proxy_page(request, a["sprite"], path, f"/a/{slug}", ("a", slug, member, a["title"], "/try"))
+    if a["owner"] == "sample" and b'<span class="who">' in (page.body or b""):  # say it before they type, not after
+        return Response(content=page.body.replace(b'<span class="who">', b'<span class="who">Sample for ', 1), status_code=page.status_code, media_type="text/html; charset=utf-8", headers=APP_HEADERS)
+    return page
 
 
 async def proxy_page(request, sprite, path, base, frame):
     body = await request.body()
     url = svc.app_url(sprite) + "/" + path + (("?" + request.url.query) if request.url.query else "")
-    headers = {"x-pixie-base": base, "content-type": request.headers.get("content-type", "application/x-www-form-urlencoded")}
+    headers = {"x-elvin-base": base, "content-type": request.headers.get("content-type", "application/x-www-form-urlencoded")}
     st, data = await run_in_threadpool(svc.http, request.method, url, body if request.method == "POST" else None, headers, 60, True)
     if st == 0:
         return render("message.html", request, title="The app is waking up", text="Its computer was asleep. Try again in a few seconds.")
@@ -1193,26 +1303,27 @@ async def proxy_page(request, sprite, path, base, frame):
         return RedirectResponse(app_next(data, base + "/"), status_code=303)
     if openpage.MARK in data[:200]:
         return open_frame(request, *frame)
-    ctype = "application/json" if path.startswith("pixie/") else "text/html; charset=utf-8"
+    ctype = "application/json" if path.startswith("elvin/") else "text/html; charset=utf-8"
     return Response(content=data, status_code=st, media_type=ctype, headers=APP_HEADERS)
 
 
 @app.get("/apps/{slug}/card", response_class=HTMLResponse)
 def app_card(request: Request, slug: str):
     member, _ = who(request)
-    a = get_app(slug, member)
+    a = own_app(request, slug)
     if not a:
-        return render("message.html", request, title="Not your app", text="")
+        return render("message.html", request, title="Not your app", text=NOT_YOURS)
     facts = {"sprite": a["sprite"], "labels": [], "policy": None, "grants": [], "spend": None}
     try:
         g = S.get(a["sprite"])
         facts["labels"] = g.get("labels")
-        facts["spend"] = g.get("spend_limit")
+        cents = (g.get("spend_limit") or {}).get("amount_cents")
+        facts["spend"] = f"${cents / 100:.2f}" if cents else None
         facts["status"] = g.get("status")
         facts["policy"] = S.get_policy(a["sprite"])
         disc = S.discovery(a["sprite"]).get("data", {})
         facts["grants"] = [{"id": x.get("id"), "service": x.get("service_name"), "target": x.get("target")} for x in disc.get("service_grants", [])]
-        facts["checkpoints"] = [c.get("id") for c in (S.checkpoints(a["sprite"]) or [])][-5:]
+        facts["checkpoints"] = [c["id"][6:] for c in (S.checkpoints(a["sprite"]) or []) if str(c.get("id")).startswith("night-")][-5:]
     except Exception as e:
         facts["error"] = str(e)[:200]
     with db() as c:
@@ -1223,10 +1334,10 @@ def app_card(request: Request, slug: str):
 @app.post("/apps/{slug}/internet-test")
 def internet_test(request: Request, slug: str):
     member, _ = who(request)
-    a = get_app(slug, member)
+    a = own_app(request, slug)
     if not a:
         return JSONResponse({"error": "not your app"}, status_code=403)
-    st, d = svc.http("GET", svc.app_url(a["sprite"]) + "/pixie/internet-test", timeout=30)
+    st, d = svc.http("GET", svc.app_url(a["sprite"]) + "/elvin/internet-test", timeout=30)
     audit = None
     try:
         since = int((time.time() - 300) * 1000)
@@ -1239,9 +1350,11 @@ def internet_test(request: Request, slug: str):
 @app.post("/apps/{slug}/change")
 async def change(request: Request, slug: str, text: str = Form("")):
     member, _ = who(request)
-    a = get_app(slug, member)
+    a = own_app(request, slug)
     if not a:
         return RedirectResponse("/try", status_code=303)
+    if a["owner"] == "guest" and not spend("change-" + slug, 1, 3):
+        return render("message.html", request, title="That is enough for today", text="A guest app can be changed three times. Sign in with the family to go on.")
     if not text.strip():
         return RedirectResponse(f"/apps/{slug}/card?m=empty", status_code=303)
     cid = uuid.uuid4().hex[:8]
@@ -1255,7 +1368,7 @@ def run_change(cid, a, text):
     keep_awake(45)
     sprite, slug, owner = a["sprite"], a["slug"], a["owner"]
     n = int(a["versions"]) + 1
-    preview = f"{sprite[:52]}-pv{n}"
+    preview = f"{sprite[:48]}-pv{n}-{cid[:4]}"
     try:
         S.checkpoint(sprite, f"pre-v{n}-{cid[:4]}", "before change " + cid)
         S.fork(sprite, f"pre-v{n}-{cid[:4]}", preview)
@@ -1297,11 +1410,11 @@ def use_version(a, version):
 @app.get("/apps/{slug}/change/{cid}", response_class=HTMLResponse)
 def change_page(request: Request, slug: str, cid: str):
     member, _ = who(request)
-    a = get_app(slug, member)
+    a = own_app(request, slug)
     with db() as c:
-        ch = c.execute("SELECT * FROM changes WHERE id=?", (cid,)).fetchone()
+        ch = c.execute("SELECT * FROM changes WHERE id=? AND slug=?", (cid, slug)).fetchone()
     if not a or not ch:
-        return render("message.html", request, title="Not found", text="")
+        return render("message.html", request, title="Not your app", text=NOT_YOURS)
     return render("change.html", request, app=a, change=dict(ch))
 
 
@@ -1309,7 +1422,7 @@ def change_page(request: Request, slug: str, cid: str):
 def change_json(request: Request, cid: str):
     with db() as c:
         ch = c.execute("SELECT * FROM changes WHERE id=?", (cid,)).fetchone()
-    ok = ch and get_app(ch["slug"], who(request)[0])
+    ok = ch and own_app(request, ch["slug"])
     return JSONResponse(dict(ch)) if ok else JSONResponse({"status": "missing"}, status_code=404)
 
 
@@ -1327,9 +1440,9 @@ async def preview_proxy(request: Request, cid: str, path: str):
 @app.post("/apps/{slug}/change/{cid}/decide")
 def decide(request: Request, slug: str, cid: str, keep: str = Form("no")):
     member, _ = who(request)
-    a = get_app(slug, member)
+    a = own_app(request, slug)
     with db() as c:
-        ch = c.execute("SELECT * FROM changes WHERE id=? AND status='ready'", (cid,)).fetchone()
+        ch = c.execute("SELECT * FROM changes WHERE id=? AND slug=? AND status='ready'", (cid, slug)).fetchone()
     if not a or not ch:
         return RedirectResponse(f"/apps/{slug}/card", status_code=303)
     if keep == "yes":
@@ -1364,13 +1477,14 @@ def decide(request: Request, slug: str, cid: str, keep: str = Form("no")):
 NOTES = {"undone": ("ok", "Done. The app is back to the version before your last change."), "first": ("info", "There is nothing to undo. This is the first version."),
          "restored": ("ok", "Done. The app and its data are back to last night’s copy."), "nonight": ("info", "There is no copy from last night yet. One is made every night at 3:30."),
          "undofail": ("bad", "That did not work, and the app was left as it was. Please try again in a minute."), "empty": ("bad", "Say what should be different first."),
+         "typename": ("bad", "Nothing was deleted. Tick the box first, then press Delete."), "delfail": ("bad", "The app could not be deleted. Please try again in a minute."),
          "copied": ("ok", "Copied, without your data. They will find it in their list of apps."), "copyfail": ("bad", "The copy could not be made. Please try again in a minute.")}
 
 
 @app.post("/apps/{slug}/undo")
 def undo(request: Request, slug: str, how: str = Form("last")):
     member, _ = who(request)
-    a = get_app(slug, member)
+    a = own_app(request, slug)
     if not a:
         return RedirectResponse("/try", status_code=303)
     note = "first" if how == "last" else "nonight"
@@ -1396,13 +1510,41 @@ def undo(request: Request, slug: str, how: str = Form("last")):
     return RedirectResponse(f"/apps/{slug}/card?m={note}", status_code=303)
 
 
+@app.post("/apps/{slug}/delete")
+def delete_app(request: Request, slug: str, sure: str = Form("")):
+    member, _ = who(request)
+    a = own_app(request, slug)
+    if not a or a["owner"] == "sample":
+        return RedirectResponse("/try", status_code=303)
+    if sure != "yes":
+        return RedirectResponse(f"/apps/{slug}/card?m=typename", status_code=303)
+    with db() as c:
+        copies = [r["preview"] for r in c.execute("SELECT preview FROM changes WHERE slug=? AND preview IS NOT NULL AND status IN ('ready','building')", (slug,))]
+    try:
+        S.delete(a["sprite"])
+    except ApiError as e:
+        if e.status != 404:
+            event("delete_failed", member, {"slug": slug, "error": str(e)[:200]})
+            return RedirectResponse(f"/apps/{slug}/card?m=delfail", status_code=303)
+    for p in copies:
+        _destroy(p)
+    with db() as c:
+        for t in ("apps", "changes", "reminders"):
+            c.execute(f"DELETE FROM {t} WHERE slug=?", (slug,))
+    event("delete", member, {"slug": slug})
+    return render("message.html", request, title=f"{a['title']} is deleted", text="The app, its data and its computer are gone.")
+
+
 @app.post("/apps/{slug}/handon")
 def handon(request: Request, slug: str, to: str = Form("guest")):
     member, _ = who(request)
-    a = get_app(slug, member)
-    if not a or to not in MEMBERS:
+    a = own_app(request, slug)
+    if not a or to not in MEMBERS or not MEMBERS.get(member, {}).get("admin"):
         return RedirectResponse("/try", status_code=303)
     new_slug = f"{to}-{slug.split('-', 1)[1]}-copy"
+    with db() as c:
+        if c.execute("SELECT 1 FROM apps WHERE slug=?", (new_slug,)).fetchone():
+            new_slug += "-" + uuid.uuid4().hex[:4]
     sprite = app_sprite_name(to, slug.split("-", 1)[1] + "-copy")
     try:
         S.checkpoint(a["sprite"], f"handon-{uuid.uuid4().hex[:4]}", "copy for " + to)
@@ -1423,6 +1565,20 @@ def handon(request: Request, slug: str, to: str = Form("guest")):
 
 
 # ------------------------------------------------------------------ board (admin)
+KIND_WORDS = {"url": "link", "email": "email", "file": "file", "qr": "QR code", "photo": "picture", "apk": "phone app", "offer": "money offer", "text": "message"}
+EVENT_WORDS = {"make": "made an app", "make_failed": "asked for an app that could not be built", "check": "checked something", "offer": "checked a money offer", "signin": "signed in", "change_ready": "tried a change on a copy",
+               "change_kept": "kept a change", "change_rejected": "turned down a change", "change_failed": "asked for a change that did not work", "undo": "undid a change", "restore": "went back to last night’s copy", "handon": "gave a copy of an app",
+               "delete": "deleted an app", "alert": "was sent something dangerous, and the admin was told"}
+
+
+def nice_time(iso):
+    try:
+        t = datetime.fromisoformat(iso)
+    except (TypeError, ValueError):
+        return ""
+    return f"{t.day} {t:%b}, {t:%H:%M}"
+
+
 @app.get("/board", response_class=HTMLResponse)
 def board(request: Request):
     member, guest = who(request)
@@ -1431,26 +1587,39 @@ def board(request: Request):
     with db() as c:
         apps = [dict(r) for r in c.execute("SELECT * FROM apps WHERE owner NOT IN ('guest','sample') ORDER BY owner, created")]
         week = (datetime.now(TZ) - timedelta(days=7)).isoformat()
-        checks = [dict(r) for r in c.execute("SELECT id, kind, owner, result, created, seconds FROM jobs WHERE kind='check' AND created>? ORDER BY created DESC", (week,))]
+        checks = [dict(r) for r in c.execute("SELECT id, kind, owner, status, result, created, seconds FROM jobs WHERE kind='check' AND created>? ORDER BY created DESC", (week,))]
         events = [dict(r) for r in c.execute("SELECT * FROM events ORDER BY id DESC LIMIT 40")]
-        makes = c.execute("SELECT status, COUNT(*) n FROM jobs WHERE kind='make' GROUP BY status").fetchall()
     for a in apps:
-        st, d = svc.http("GET", svc.app_url(a["sprite"]) + "/pixie/summary", timeout=20)
+        st, d = svc.http("GET", svc.app_url(a["sprite"]) + "/elvin/summary", timeout=20)
         a["summary"] = d if st == 200 and isinstance(d, dict) else {}
     for ch in checks:
         ch["result"] = json.loads(ch["result"]) if ch.get("result") else {}
     counts = {}
     for ch in checks:
+        if ch["status"] == "running":
+            continue
         lv = (ch["result"].get("verdict") or {}).get("level", "unknown")
         counts.setdefault(ch["owner"], {}).setdefault(lv, 0)
         counts[ch["owner"]][lv] += 1
     sprites = []
     try:
         for s in S.list():
-            sprites.append({"name": s.get("name"), "status": s.get("status"), "spend": (s.get("spend_limit") or {}).get("current_month_spend_cents")})
+            sprites.append({"name": s.get("name"), "status": s.get("status")})
     except Exception:
         pass
-    return render("board.html", request, apps=apps, checks=checks[:30], counts=counts, events=events, makes={r["status"]: r["n"] for r in makes}, sprites=sprites)
+    log = []
+    for e in events:
+        words = EVENT_WORDS.get(e["kind"])
+        try:
+            d = json.loads(e["detail"] or "{}")
+        except ValueError:
+            d = {}
+        if words:
+            log.append({"when": nice_time(e["time"]), "who": MEMBERS.get(e["owner"], {}).get("name", "A guest"), "words": words, "what": d.get("title") or ""})
+    for ch in checks:
+        ch["when"] = nice_time(ch["created"])
+    family = [ch for ch in checks if ch["owner"] in MEMBERS]
+    return render("board.html", request, apps=apps, checks=family[:15], guest_checks=len(checks) - len(family), counts=counts, log=log[:20], KINDS=KIND_WORDS, sprites=sprites)
 
 
 # ------------------------------------------------------------------ scheduled jobs (called by Sprite automations)
@@ -1498,8 +1667,8 @@ def job_mail(request: Request):
             c.execute("UPDATE mail SET job=? WHERE message_id=?", (jid, mid))
         run_check(jid, owner, req)
         j = job_get(jid)
-        spoken = (j.get("result") or {}).get("spoken") or "Pixie could not check this."
-        svc.mail_send(addr, "Re: " + (full.get("subject") or "your message"), f"{spoken}\n\nDetails: {PUBLIC_URL}/check/{jid}\n\nPixie, the family's computer.", reply_to_id=mid)
+        spoken = (j.get("result") or {}).get("spoken") or "Elvin could not check this."
+        svc.mail_send(addr, "Re: " + (full.get("subject") or "your message"), f"{spoken}\n\nDetails: {PUBLIC_URL}/check/{jid}\n\nElvin, the family's computer.", reply_to_id=mid)
         done.append(jid)
     return JSONResponse({"processed": done, "reminders": reminded})
 
@@ -1544,7 +1713,7 @@ def job_nightly(request: Request):
         rows = [dict(r) for r in c.execute("SELECT kind, owner, COUNT(*) n, AVG(seconds) s FROM jobs WHERE created LIKE ? GROUP BY kind, owner", (day + "%",))]
     report = {"day": day, "jobs": rows, "apps": len(apps), **out}
     try:
-        svc.records_upload("son", f"pixie-scorecard-{day}.json", json.dumps(report, indent=1).encode())
+        svc.records_upload("son", f"elvin-scorecard-{day}.json", json.dumps(report, indent=1).encode())
     except Exception:
         pass
     event("nightly", "son", report)

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Pixie records. The only Sprite allowed to reach Box.
+"""Elvin records. The only Sprite allowed to reach Box.
 
 One process per service. Each member service serves exactly one Box folder:
   python3 server.py docs-dad 8101 <folder_id>
@@ -129,7 +129,7 @@ class H(BaseHTTPRequestHandler):
             if not folder:
                 return self._send(404, {"error": "no such folder"})
             content = base64.b64decode(b["content_b64"])
-            boundary = "----pixie" + os.urandom(8).hex()
+            boundary = "----elvin" + os.urandom(8).hex()
             body = (f"--{boundary}\r\nContent-Disposition: form-data; name=\"attributes\"\r\n\r\n"
                     + json.dumps({"name": b["name"], "parent": {"id": folder}}) + f"\r\n--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{b['name']}\"\r\nContent-Type: application/octet-stream\r\n\r\n").encode() + content + f"\r\n--{boundary}--\r\n".encode()
             d = box("/upload/files/content", data=body, headers={"content-type": f"multipart/form-data; boundary={boundary}"})
