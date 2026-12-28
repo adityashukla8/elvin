@@ -26,10 +26,16 @@
   document.querySelectorAll('.narrow form:not([data-live])').forEach(function(f){ f.addEventListener('submit',function(e){ if(e.defaultPrevented) return; if(f.dataset.sent){ e.preventDefault(); return; } f.dataset.sent=1; var b=e.submitter; if(b){ setTimeout(function(){ b.disabled=true; b.textContent='Working…'; },0); } }); });
   addEventListener('pageshow',function(e){ if(e.persisted) location.reload(); });
   var ch=$('#change'); if(ch && ch.dataset.status==='building'){ var cid=ch.dataset.cid; var t2=setInterval(async function(){ try{ var d=await (await fetch('/changes/'+cid+'.json')).json(); if(d.status && d.status!=='building'){ clearInterval(t2); location.reload(); } }catch(e){} }, 2500); }
-  // landing page: the three test messages
-  document.querySelectorAll('[data-tabs]').forEach(function(box){ var tabs=[].slice.call(box.querySelectorAll('[role=tab]')); document.documentElement.classList.add('js');
-    function pick(i, focus){ tabs.forEach(function(t,k){ t.setAttribute('aria-selected',k===i); t.tabIndex=k===i?0:-1; document.getElementById(t.getAttribute('aria-controls')).classList.toggle('on',k===i); }); if(focus) tabs[i].focus(); }
-    tabs.forEach(function(t,i){ t.onclick=function(){ pick(i); }; t.onkeydown=function(e){ var d={ArrowDown:1,ArrowRight:1,ArrowUp:-1,ArrowLeft:-1}[e.key]; if(d){ e.preventDefault(); pick((i+d+tabs.length)%tabs.length,true); } }; }); pick(0); });
+  // landing page: each row plays its picture on hover, focus or tap
+  document.querySelectorAll('[data-tabs]').forEach(function(box){ var tabs=[].slice.call(box.querySelectorAll('[role=tab]')), stage=box.querySelector('.stage'), now=-1, wait; document.documentElement.classList.add('js');
+    var panel=function(t){ return document.getElementById(t.getAttribute('aria-controls')); };
+    function pick(i, focus){ tabs.forEach(function(t,k){ t.setAttribute('aria-selected',k===i); t.tabIndex=k===i?0:-1; panel(t).classList.remove('on'); }); void stage.offsetWidth; panel(tabs[i]).classList.add('on'); now=i; if(focus) tabs[i].focus(); }
+    tabs.forEach(function(t,i){ t.onclick=function(){ clearTimeout(wait); pick(i); };
+      t.onpointerenter=function(e){ if(e.pointerType!=='mouse'||i===now) return; clearTimeout(wait); wait=setTimeout(function(){ pick(i); },110); }; t.onpointerleave=function(){ clearTimeout(wait); };
+      t.onkeydown=function(e){ var d={ArrowDown:1,ArrowRight:1,ArrowUp:-1,ArrowLeft:-1}[e.key]; if(d){ e.preventDefault(); pick((i+d+tabs.length)%tabs.length,true); } }; });
+    pick(0);
+    // the first picture waits until it can be seen
+    if(window.IntersectionObserver){ stage.classList.add('hold'); new IntersectionObserver(function(es){ es.forEach(function(e){ stage.classList.toggle('hold',!e.isIntersecting); }); },{threshold:.35}).observe(stage); } });
   // permission card: internet test
   var nt=$('#nettest'); if(nt){ nt.addEventListener('click', async function(){ var out=$('#netout'); out.textContent='Trying…'; nt.disabled=true; try{ var d=await (await fetch('/apps/'+nt.dataset.slug+'/internet-test',{method:'POST'})).json(); var r=d.result||{}; out.textContent = r.reached_internet ? 'It reached a site it should not. Tell the family admin.' : r.reached_internet===false ? 'Blocked, as it should be. The app tried example.com and the host refused.' : 'The app did not answer. Try again in a few seconds.'; }catch(e){ out.textContent='Could not run the test.'; } nt.disabled=false; }); }
 })();
