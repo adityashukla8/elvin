@@ -27,7 +27,7 @@
     if(playing===me) playing=null; }
   async function make(prompt,o){ var d=await call('api/ai',{prompt:prompt,shape:o.shape}), t=Date.now();
     while(d.job){ if(Date.now()-t>420000) throw new Error('That took too long. Try again.'); await wait(1600); d=await call('api/ai?job='+d.job); } return d.data; }
-  window.Elf={
+  window.Pixie={
     speak:speak, hush:hush, sound:sound, clip:clip,
     rows:function(t){ return call('api/t/'+t); },
     add:function(t,values){ return call('api/t/'+t,{op:'add',values:values}); },

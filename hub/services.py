@@ -135,7 +135,7 @@ def recall(namespaces, query, top_k=3):
 
 
 # ---- AgentMail --------------------------------------------------------------
-INBOX = os.environ.get("ELF_INBOX", "")
+INBOX = os.environ.get("PIXIE_INBOX", "")
 
 
 def mail_list(limit=20):

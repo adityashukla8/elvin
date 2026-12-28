@@ -11,7 +11,7 @@ def home(ctx):
         kinds[r["kind"]] = kinds.get(r["kind"], 0) + r["amount"]
     return ctx.page(
         ctx.hero("Left to pay this month", money(sum(r["amount"] for r in left)), sub=f"{len(month) - len(left)} of {len(month)} paid", part=len(month) - len(left), whole=len(month)) if rows else "",
-        ctx.list(rows, "name", table=bills, sub="kind", amount="amount", due="due", done="paid", empty="No bills yet", empty_sub="Add one and Elf will show what is due, and when."),
+        ctx.list(rows, "name", table=bills, sub="kind", amount="amount", due="due", done="paid", empty="No bills yet", empty_sub="Add one and Pixie will show what is due, and when."),
         ctx.bars("Where it goes", kinds.items(), as_money=True),
         ctx.form(bills, fields=["name", "amount", "due", "kind"], submit="Add a bill"))
 @app.summary

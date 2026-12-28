@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Create or update the whole Elf installation on Fly.io Sprites from this repo.
+"""Create or update the whole Pixie installation on Fly.io Sprites from this repo.
 
 Idempotent. Needs .env (see .example.env) with an organization token. Run:  python3 ops/setup.py [step...]
 Steps: templates, checkers, services, hub, samples, grants, automations, all (default).
@@ -18,8 +18,12 @@ for line in open(os.path.join(ROOT, ".env")):
 E = os.environ
 S = Sprites(E["SPRITES_TOKEN"])
 ORG = E.get("FLY_ORG", "")
-OWNERS = {"dad": ["hm-app", "hm-owner-dad", "hm-docs-dad"], "mum": ["hm-app", "hm-owner-mum", "hm-docs-mum"],
-          "son": ["hm-app", "hm-owner-son", "hm-docs-son"], "guest": ["hm-app", "hm-owner-guest"]}
+# The host lets a Sprite read a member's documents only when it carries the docs label. The hub's token cannot set labels,
+# so there is one template with it and one without, and an app gets the one its plan needs.
+OWNERS = {"guest": ["hm-app", "hm-owner-guest"]}
+for _m in ("dad", "mum", "son"):
+    OWNERS[_m] = ["hm-app", f"hm-owner-{_m}"]
+    OWNERS[_m + "-docs"] = ["hm-app", f"hm-owner-{_m}", f"hm-docs-{_m}"]
 
 
 def read(rel):
@@ -27,7 +31,7 @@ def read(rel):
     return raw if rel.endswith((".woff2", ".webp", ".js", ".css", ".json")) else raw.decode()
 
 
-KIT = ["kit.py", "serve.py", "openpage.py", "elf.js", "testdata.json"] + ["lib/" + n for n in sorted(os.listdir(os.path.join(ROOT, "kit/lib")))]
+KIT = ["kit.py", "serve.py", "openpage.py", "pixie.js", "testdata.json"] + ["lib/" + n for n in sorted(os.listdir(os.path.join(ROOT, "kit/lib")))]
 
 
 def ensure(name, labels, limit):
@@ -66,9 +70,10 @@ def templates():
     S.write_file(T, "/home/sprite/app/versions/v1/about.json", json.dumps({"title": "Bills due", "description": "sample"}))
     S.write_file(T, "/home/sprite/app/current", "v1")
     own(T, "/home/sprite/app")
-    S.put_service(T, "http", 8080, shell="python3 /home/sprite/app/kit/serve.py", env={"APP_DIR": "/home/sprite/app", "PORT": "8080", "OWNER": "template", "CURRENCY": E.get("CURRENCY", "₹")}, description="Elf family app")
+    S.put_service(T, "http", 8080, shell="python3 /home/sprite/app/kit/serve.py", env={"APP_DIR": "/home/sprite/app", "PORT": "8080", "OWNER": "template", "CURRENCY": E.get("CURRENCY", "₹")}, description="Pixie family app")
+    S.restart_service(T, "http")  # the same settings alone do not reload the code
     S.set_policy(T, S.DENY_ALL)
-    assert wait_http(S, T, 8080, "/elf/about"), "template app did not start"
+    assert wait_http(S, T, 8080, "/pixie/about"), "template app did not start"
     cp = S._last(S.checkpoint(T, comment="kit " + time.strftime("%Y%m%d%H%M")))
     cid = S.latest_checkpoint(T)
     for o, labels in OWNERS.items():
@@ -82,7 +87,7 @@ def templates():
         S.set_labels(n, labels)
         S.set_spend_limit(n, E.get("APP_SPEND_LIMIT", "0.15"))
         S.set_policy(n, S.DENY_ALL)
-        assert wait_http(S, n, 8080, "/elf/about"), n + " did not start"
+        assert wait_http(S, n, 8080, "/pixie/about"), n + " did not start"
         S.checkpoint(n, comment="kit " + time.strftime("%Y%m%d%H%M"))
         print("owner template", n, labels)
 
@@ -154,12 +159,12 @@ def samples():
         S.write_file(sp, "/home/sprite/app/versions/v1/app.py", code)
         S.exec(sp, "rm -f /home/sprite/app/data/*", timeout_ms=20000)
         own(sp, "/home/sprite/app")
-        S.put_service(sp, "http", 8080, shell="python3 /home/sprite/app/kit/serve.py", env={"APP_DIR": "/home/sprite/app", "PORT": "8080", "OWNER": who, "CURRENCY": E.get("CURRENCY", "₹")}, description="Elf sample app")
+        S.put_service(sp, "http", 8080, shell="python3 /home/sprite/app/kit/serve.py", env={"APP_DIR": "/home/sprite/app", "PORT": "8080", "OWNER": who, "CURRENCY": E.get("CURRENCY", "₹")}, description="Pixie sample app")
         S.restart_service(sp, "http")
         S.set_spend_limit(sp, E.get("APP_SPEND_LIMIT", "0.15"))
-        assert wait_http(S, sp, 8080, "/elf/about"), sp + " did not start"
+        assert wait_http(S, sp, 8080, "/pixie/about"), sp + " did not start"
         S.checkpoint(sp, "ready", "sample")
-        title = json.loads(S.exec(sp, "curl -s http://127.0.0.1:8080/elf/about", timeout_ms=20000)["stdout"])["title"]
+        title = json.loads(S.exec(sp, "curl -s http://127.0.0.1:8080/pixie/about", timeout_ms=20000)["stdout"])["title"]
         rows.append((f"sample-{n}", sp, title))
         print("sample", sp)
     S.write_file("hm-hub", "/tmp/samples.json", json.dumps(rows))
@@ -177,7 +182,7 @@ def services():
     for f in ("server.py", "formats.py"):
         S.write_file("hm-builder", "/home/sprite/builder/" + f, read("builder/" + f))
     own("hm-builder", "/home/sprite/builder")
-    S.put_service("hm-builder", "build", 8090, shell="python3 /home/sprite/builder/server.py", env={"MODEL_NAME": E.get("MODEL_NAME", "claude-sonnet-5-6"), "PORT": "8090"}, description="Elf builder: the only Sprite that may call the model")
+    S.put_service("hm-builder", "build", 8090, shell="python3 /home/sprite/builder/server.py", env={"MODEL_NAME": E.get("MODEL_NAME", "claude-sonnet-5-6"), "PORT": "8090"}, description="Pixie builder: the only Sprite that may call the model")
     S.restart_service("hm-builder", "build")
     S.set_policy("hm-builder", S.DENY_ALL)
     ensure("hm-records", ["hm-records"], E.get("RECORDS_SPEND_LIMIT", "0.50"))
@@ -210,10 +215,10 @@ def hub():
     own(H, "/home/sprite/hub")
     S.update(H, {"url_settings": {"auth": "public"}})
     pub = S.discovery(H)["data"]["sprite"]["services"].get("http", {}).get("public_url") or f"https://http--{H}--default--{ORG}.sprites.app"
-    keys = ["WORKOS_CLIENT_ID", "PINECONE_INDEX_NAME", "ELF_INBOX", "DAD_EMAIL", "MUM_EMAIL", "SON_EMAIL", "DAD_LANGUAGE", "MUM_LANGUAGE", "SON_LANGUAGE", "HUB_SESSION_SECRET", "HUB_SPRITES_TOKEN", "GUEST_BUILDS_PER_DAY", "GUEST_APP_TTL_HOURS", "HUB_TIMEZONE", "MODEL_NAME"]
+    keys = ["WORKOS_CLIENT_ID", "PINECONE_INDEX_NAME", "PIXIE_INBOX", "DAD_EMAIL", "MUM_EMAIL", "SON_EMAIL", "DAD_LANGUAGE", "MUM_LANGUAGE", "SON_LANGUAGE", "HUB_SESSION_SECRET", "HUB_SPRITES_TOKEN", "GUEST_BUILDS_PER_DAY", "GUEST_APP_TTL_HOURS", "HUB_TIMEZONE", "MODEL_NAME"]
     env = {k: E[k] for k in keys if E.get(k)}
     env.update({"HUB_PUBLIC_URL": pub, "PORT": "8080", "CURRENCY": E.get("CURRENCY", "₹"), "PATH": "/home/sprite/.local/bin:/usr/local/bin:/usr/bin:/bin"})
-    S.put_service(H, "http", 8080, shell="cd /home/sprite/hub && /home/sprite/.local/bin/uvicorn app:app --host 0.0.0.0 --port 8080", env=env, description="Elf hub: the family's front door")
+    S.put_service(H, "http", 8080, shell="cd /home/sprite/hub && /home/sprite/.local/bin/uvicorn app:app --host 0.0.0.0 --port 8080", env=env, description="Pixie hub: the family's front door")
     S.restart_service(H, "http")  # new files alone do not reload the code
     time.sleep(3)
     S.set_policy(H, [{"domain": "api.sprites.dev", "action": "allow"}, {"domain": "*", "action": "deny"}])

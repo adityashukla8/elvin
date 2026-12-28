@@ -1,6 +1,6 @@
-{% extends "base.html" %}{% block title %}{{ app.title }} · Elf{% endblock %}{% block body %}
+{% extends "base.html" %}{% block title %}{{ app.title }} · Pixie{% endblock %}{% block body %}
 <section class="card"><h1>{{ app.title }}</h1><p class="sub">{{ app.description }}</p>
-<div class="row"><a class="btn primary" href="/a/{{ app.slug }}/">Open the app</a></div></section>
+{% if note %}<p role="status" class="flash {{ note[0] }}">{{ note[1] }}</p>{% endif %}<div class="row"><a class="btn primary" href="/a/{{ app.slug }}/">Open the app</a></div></section>
 <section class="card"><h2>Change something</h2>
 <form method="post" action="/apps/{{ app.slug }}/change" class="heyform"><label for="chg">Say what should be different</label><textarea id="chg" name="text" rows="2" placeholder="Make the text bigger and add who paid"></textarea>
 <div class="row"><button type="button" class="btn mic" id="mic" data-target="chg"><span>Speak</span></button><button class="btn primary" type="submit">Try it on a copy</button></div></form>

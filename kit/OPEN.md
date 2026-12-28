@@ -24,27 +24,27 @@ def summary():
 - Imports: `from kit import *` plus datetime, json, re, math, random, statistics, collections, itertools, xml.etree.ElementTree. Nothing that reaches files, the shell or the network. Always define app and a summary. If the app stores nothing, app.py is three lines.
 
 ## page.html
-A complete document. The helper `Elf` is already there before your scripts run. Every call returns a promise that rejects with an Error whose message can be shown as it is.
-- Data: Elf.rows("plants"), Elf.add("plants", {name}), Elf.update("plants", id, {watered}), Elf.remove("plants", id). add and update return the row.
-- Small settings and saved state: Elf.get("best", 0), Elf.set("best", 12). Any JSON value.
-- Server work: Elf.run("weather", {}).
-- Internet, only the sites in the plan: Elf.web(url) returns JSON or text. For pictures and sound use img.src = Elf.media(url), also for THREE.TextureLoader, Leaflet tiles and Audio. Always handle a site that does not answer: keep the app usable and say what is missing.
-- Photos and files: a file input (accept="image/*" capture="environment" opens the camera), then const f = await Elf.upload(file). Store f.url in a text field and use it as img.src.
-- AI, only when the plan says "ai": await Elf.ask("prompt") returns text. Elf.ask(prompt, {image: file}) looks at a photo. It takes 3 to 15 seconds, so show progress. Never call it on page load or on a timer.
-- Reminders by email to the member, only when the plan says "remind": Elf.remind({at: "2027-01-05T08:00", text: "Water the plants", every: "" | "day" | "week" | "month"}), Elf.reminders() lists them, Elf.remind({remove: id}).
-- The member's own documents, only when the plan says "needs_docs": Elf.docs() lists [{id, name}], Elf.docText(id) returns text.
+A complete document. The helper `Pixie` is already there before your scripts run. Every call returns a promise that rejects with an Error whose message can be shown as it is.
+- Data: Pixie.rows("plants"), Pixie.add("plants", {name}), Pixie.update("plants", id, {watered}), Pixie.remove("plants", id). add and update return the row.
+- Small settings and saved state: Pixie.get("best", 0), Pixie.set("best", 12). Any JSON value.
+- Server work: Pixie.run("weather", {}).
+- Internet, only the sites in the plan: Pixie.web(url) returns JSON or text. For pictures and sound use img.src = Pixie.media(url), also for THREE.TextureLoader, Leaflet tiles and Audio. Always handle a site that does not answer: keep the app usable and say what is missing.
+- Photos and files: a file input (accept="image/*" capture="environment" opens the camera), then const f = await Pixie.upload(file). Store f.url in a text field and use it as img.src.
+- AI, only when the plan says "ai": await Pixie.ask("prompt") returns text. Pixie.ask(prompt, {image: file}) looks at a photo. It takes 3 to 15 seconds, so show progress. Never call it on page load or on a timer.
+- Reminders by email to the member, only when the plan says "remind": Pixie.remind({at: "2027-01-05T08:00", text: "Water the plants", every: "" | "day" | "week" | "month"}), Pixie.reminders() lists them, Pixie.remind({remove: id}).
+- The member's own documents, only when the plan says "needs_docs": Pixie.docs() lists [{id, name}], Pixie.docText(id) returns text.
 
-- Voice, only when the plan says "voice": await Elf.speak(text, {lang: "en"}) reads aloud and resolves when finished. Elf.hush() stops it. Call it from a press, never on page load. English, Spanish, French, German, Italian, Dutch and Japanese have a natural voice, other languages use the browser's own.
+- Voice, only when the plan says "voice": await Pixie.speak(text, {lang: "en"}) reads aloud and resolves when finished. Pixie.hush() stops it. Call it from a press, never on page load. English, Spanish, French, German, Italian, Dutch and Japanese have a natural voice, other languages use the browser's own.
 
 ## The toolkit
 Tools, not finished apps. Combine them, bend them, or write your own. The plan names a style for the people the app is for, and every tool follows it: `<html data-style="storybook">`, `atlas` or `studio`, with `data-text="large"` when the plan says so. They are set for you, so write the page for that style. A mood can go on top with data-theme="morning", meadow, dusk, night or candy.
 - storybook: ink lines, painted skies, bold flat colour, big round controls.
-- atlas: thin rules, small corners, quiet colour, a serif for headings, no clouds or cartoon scenes. Photographs carry it, from Elf.wiki or the plan's sites. Drawings come out fine lined and muted, so keep them small.
+- atlas: thin rules, small corners, quiet colour, a serif for headings, no clouds or cartoon scenes. Photographs carry it, from Pixie.wiki or the plan's sites. Drawings come out fine lined and muted, so keep them small.
 - studio: one sans face, compact, white panels on a cool ground. Good for figures, forms and tools.
 
-Load what you need in the head: lib/elf.css, lib/illo.js, and one file per part.
+Load what you need in the head: lib/pixie.css, lib/illo.js, and one file per part.
 
-lib/elf.css gives type, colours and controls. Tokens: --ink --soft --paper --ground --line --edge (borders of controls) --lw (line width) --br (button corners) --r --big --mid --body (type sizes) --accent --on-accent --warm --sun --display --text --s (page padding). Set a token to change the look. Classes: btn, btn quiet, btn round, field, askbar (a form with a field and a btn in one bar), picks with pick buttons, sheet (panel from the bottom), note, plate (words over a busy scene), busy (spinner with words), sky (painted gradient), vh (hidden label).
+lib/pixie.css gives type, colours and controls. Tokens: --ink --soft --paper --ground --line --edge (borders of controls) --lw (line width) --br (button corners) --r --big --mid --body (type sizes) --accent --on-accent --warm --sun --display --text --s (page padding). Set a token to change the look. Classes: btn, btn quiet, btn round, field, askbar (a form with a field and a btn in one bar), picks with pick buttons, sheet (panel from the bottom), note, plate (words over a busy scene), busy (spinner with words), sky (painted gradient), vh (hidden label).
 
 lib/illo.js draws pictures on canvas in the page's style. Use it when you need an illustration, instead of emoji or your own SVG scenes.
 - Illo.draw(ctx, name, x, y, size, {color, flip, turn, paths}) with x,y at the feet and size the height. paths: [["M...", "#hex"], ...] in a 100 by 100 box draws something of your own in the same style.
@@ -53,13 +53,13 @@ lib/illo.js draws pictures on canvas in the page's style. Use it when you need a
 - Skies: morning noon dusk night paper space. Grounds: hills meadow sea desert city floor none. Colours: Illo.colors.
 
 ### Structured answers from AI
-Elf.ask(prompt, {shape}) returns an object in the shape you give, checked before you get it. Write the prompt for this app: what is wanted, how many, which language. The AI is told who the app is for, so name a reader only when it differs. A shape is plain JSON whose leaves are:
+Pixie.ask(prompt, {shape}) returns an object in the shape you give, checked before you get it. Write the prompt for this app: what is wanted, how many, which language. The AI is told who the app is for, so name a reader only when it differs. A shape is plain JSON whose leaves are:
 - "text", "text: two sentences for a child", "number", "yes/no", "one of: easy | hard", and [leaf or object, "6 to 10"] for a list
 - "@drawing", "@sky", "@ground", "@colour": a name Illo knows
 - "@model" for a 3D model with parts that speak, "@scenes" for animated narrated scenes, "@play" for a playable piece. Give each straight to its tool below. Their inner format is already known to the AI, so do not describe it.
-Example: const d = await Elf.ask(`A bedtime story about ${name}, 5 scenes, for a four year old`, {shape: {title: "text", film: "@scenes", questions: ["text: something to ask the child after", "3"]}})
-It takes 20 to 120 seconds, so show a busy line. Keep the result with JSON.stringify in a note field, and list what was made before. Call Elf.sound() in the press that starts it, so a voice may play later.
-Elf.wiki(["Taj Mahal", ...], "en") looks up to 60 Wikipedia articles by title and returns {title: {title, text, image} or null}. Needs en.wikipedia.org in the plan's web list. Use it to back up facts from AI: ask for the article title in the shape, drop what comes back null, show image with Elf.media and name the source.
+Example: const d = await Pixie.ask(`A bedtime story about ${name}, 5 scenes, for a four year old`, {shape: {title: "text", film: "@scenes", questions: ["text: something to ask the child after", "3"]}})
+It takes 20 to 120 seconds, so show a busy line. Keep the result with JSON.stringify in a note field, and list what was made before. Call Pixie.sound() in the press that starts it, so a voice may play later.
+Pixie.wiki(["Taj Mahal", ...], "en") looks up to 60 Wikipedia articles by title and returns {title: {title, text, image} or null}. Needs en.wikipedia.org in the plan's web list. Use it to back up facts from AI: ask for the article title in the shape, drop what comes back null, show image with Pixie.media and name the source.
 
 ### 3D
 `<script type="module">import { stage, model, globe, hall, THREE } from "./lib/stage3d.js"`
@@ -78,10 +78,10 @@ lib/panorama.js: Panorama(element, {sections: [{name, sky, ground}], places: [{s
 lib/play.js: const box = Play(element, {...d, title, best}, {onScore: n => {}, onError: message => {}}) runs an "@play", or code you write, in a frame of its own that cannot reach the app. box.close(). On an error, once, ask again with the code and the message in the prompt.
 
 ## Other files, by relative path only
-- lib/fonts.css has "Brygada 1918" (display serif) and "Onest" (text), already in elf.css.
+- lib/fonts.css has "Brygada 1918" (display serif) and "Onest" (text), already in pixie.css.
 - Plain three.js: `import * as THREE from "three"`, with "three/addons/controls/OrbitControls.js" and PointerLockControls.js.
 - lib/d3.min.js (d3, with geo projections), lib/topojson-client.min.js (topojson), lib/countries-110m.json (world countries TopoJSON: fetch("lib/countries-110m.json"), topojson.feature(w, w.objects.countries), names in properties.name).
-- lib/leaflet.js and lib/leaflet.css (maps). Tiles: L.tileLayer with a createTile or a getTileUrl that returns Elf.media("https://tile.openstreetmap.org/z/x/y.png"), attribution "© OpenStreetMap contributors". Use L.circleMarker or L.divIcon, the default marker pictures are not there.
+- lib/leaflet.js and lib/leaflet.css (maps). Tiles: L.tileLayer with a createTile or a getTileUrl that returns Pixie.media("https://tile.openstreetmap.org/z/x/y.png"), attribution "© OpenStreetMap contributors". Use L.circleMarker or L.divIcon, the default marker pictures are not there.
 - lib/matter.min.js (Matter, 2D physics).
 
 What the browser blocks: other addresses, localStorage and cookies, opening new windows, leaving the page, forms that submit to an address. Handle submit in script with preventDefault. Views inside the page are switched by script.
@@ -93,4 +93,4 @@ A list of steps run in order in one phone-sized browser, on a computer that is t
 - {"do": "fill", "id": "name", "value": "Tulsi"}, {"do": "choose", "id": "room", "value": "Hall"}
 - {"do": "key", "key": "ArrowUp", "times": 5}
 - {"do": "reload"}, {"do": "wait", "ms": 500}
-Give every control you test an id. In the test, Elf.ask answers "This is a test answer." or {}, with a shape it answers at once with made-up values in that shape ("Sample 1", "Sample 2" for text, six entries in every list, an elephant with parts trunk and ear for "@model"). Elf.wiki knows every title that starts with Sample, Elf.speak is silent, and sites may be slow, so never check text that comes from the internet or from AI. Script errors, blocked requests, an empty screen and sideways scrolling on a phone fail the test by themselves.
+Give every control you test an id. In the test, Pixie.ask answers "This is a test answer." or {}, with a shape it answers at once with made-up values in that shape ("Sample 1", "Sample 2" for text, six entries in every list, an elephant with parts trunk and ear for "@model"). Pixie.wiki knows every title that starts with Sample, Pixie.speak is silent, and sites may be slow, so never check text that comes from the internet or from AI. Script errors, blocked requests, an empty screen and sideways scrolling on a phone fail the test by themselves.

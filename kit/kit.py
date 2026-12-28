@@ -1,4 +1,4 @@
-"""Elf app kit. Every family app is one app.py written against this file, plus one SQLite file.
+"""Pixie app kit. Every family app is one app.py written against this file, plus one SQLite file.
 
 Standard library only. No network. The kit renders the pages, stores the rows, and talks to the
 records service (the member's own documents) when the app is allowed to.
@@ -31,7 +31,7 @@ CURRENCY = os.environ.get("CURRENCY", "₹")
 OWNER = os.environ.get("OWNER", "family")
 
 WEB_HOSTS = [h for h in os.environ.get("WEB_HOSTS", "").split(",") if h]   # the network policy allows the same list and nothing else
-TESTING = os.environ.get("ELF_TEST") == "1"
+TESTING = os.environ.get("PIXIE_TEST") == "1"
 FILES_DIR = os.path.join(DATA_DIR, "files")
 HERE = os.path.dirname(os.path.abspath(__file__))
 MAX_FILE = 12 * 1024 * 1024
@@ -582,7 +582,7 @@ JS = """
         var fields=[]; form.querySelectorAll('[data-label]').forEach(function(el){ fields.push({name:el.name||el.dataset.name,label:el.dataset.label,type:el.dataset.type||el.tagName.toLowerCase()}); });
         var fd=new FormData(); fd.append('audio', new Blob(chunks,{type:rec.mimeType||'audio/webm'}), 'entry.webm'); fd.append('fields', JSON.stringify(fields));
         try{
-          var r=await (await fetch('/elf/voice-fill',{method:'POST',body:fd})).json(); if(r.error){ hint.textContent=r.error; return; }
+          var r=await (await fetch('/pixie/voice-fill',{method:'POST',body:fd})).json(); if(r.error){ hint.textContent=r.error; return; }
           Object.keys(r.values||{}).forEach(function(k){ var v=String(r.values[k]); form.querySelectorAll('[name="'+CSS.escape(k)+'"]').forEach(function(el){ if(el.type==='checkbox') el.checked=/^(1|true|yes)$/i.test(v); else if(el.type==='radio') el.checked=el.value.toLowerCase()===v.toLowerCase()||el.checked; else el.value=v; }); });
           hint.textContent=r.transcript?'Heard: “'+r.transcript+'”. Check it, then save.':'Check the form, then save.';
         }catch(e){ hint.textContent='Could not fill the form. Type instead.'; }
@@ -607,7 +607,7 @@ class App:
         self.page_path = None  # set by serve.py when the version has its own page.html
 
     def action(self, name):
-        """Server code the page can call with Elf.run(name, data). The function takes a dict and returns anything JSON can hold."""
+        """Server code the page can call with Pixie.run(name, data). The function takes a dict and returns anything JSON can hold."""
         def deco(fn):
             self.actions[name] = fn
             return fn
@@ -640,7 +640,7 @@ class App:
         who = OWNER.capitalize()
         return f"""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="{sky}">
 <title>{esc(title)}</title><style>{CSS}:root{{--p:{p};--p-deep:{deep};--wash:{wash};--sky:{sky}}}</style></head><body>
-<header class="top"><div class="top-in"><div class="nav"><a class="back" href="{home}">Back to Elf</a><span class="who">{esc(who)}</span></div>
+<header class="top"><div class="top-in"><div class="nav"><a class="back" href="{home}">Back to Pixie</a><span class="who">{esc(who)}</span></div>
 <div class="name"><span class="tile">{icon(self.icon, 32)}</span><div><h1>{esc(self.title)}</h1>{f"<p>{esc(self.description)}</p>" if self.description else ""}</div></div></div></header>
 <main>{msg}{body}</main><footer>This app has its own computer, with no internet access.</footer>
 <script>{JS}</script></body></html>"""
@@ -661,11 +661,11 @@ class App:
         bools = form.pop("_bools", [])  # an unticked box sends nothing, so the form names its boxes
         form = {k: v[0] for k, v in form.items()}
         path = u.path
-        if path == "/elf/summary":
+        if path == "/pixie/summary":
             return 200, "application/json", json.dumps(self.summary_fn() if self.summary_fn else {}).encode()
-        if path == "/elf/about":
+        if path == "/pixie/about":
             return 200, "application/json", json.dumps({"title": self.title, "description": self.description, "tables": {n: [f["name"] for f in t.fields] for n, t in self.tables.items()}}).encode()
-        if path == "/elf/internet-test":
+        if path == "/pixie/internet-test":
             try:
                 urllib.request.urlopen("https://example.com/", timeout=6)
                 return 200, "application/json", json.dumps({"reached_internet": True}).encode()
@@ -715,8 +715,8 @@ class App:
         path, query = u.path, {k: v[0] for k, v in urllib.parse.parse_qs(u.query).items()}
         if method == "GET" and path == "/":
             return 200, "text/html", openpage.assemble(open(self.page_path, encoding="utf-8").read()).encode()
-        if method == "GET" and path == "/elf.js":
-            return 200, "text/javascript", open(os.path.join(HERE, "elf.js"), "rb").read()
+        if method == "GET" and path == "/pixie.js":
+            return 200, "text/javascript", open(os.path.join(HERE, "pixie.js"), "rb").read()
         m = re.match(r"^/(lib|files)/([A-Za-z0-9_][A-Za-z0-9_.-]*)$", path)
         if m and method == "GET":
             f = os.path.join(os.path.join(HERE, "lib") if m.group(1) == "lib" else FILES_DIR, m.group(2))
@@ -821,7 +821,7 @@ class App:
             def _do(self, method):
                 n = int(self.headers.get("content-length") or 0)
                 body = self.rfile.read(n) if n else b""
-                base = self.headers.get("x-elf-base", "")
+                base = self.headers.get("x-pixie-base", "")
                 try:
                     out = app.handle_open(method, self.path, body) if app.page_path else None
                     code, ctype, data = out or app.handle(method, self.path, body, base)

@@ -34,7 +34,7 @@ try:
     ensure("hm-app-template", ["hm-app"], os.environ.get("APP_SPEND_LIMIT", "0.15"))
     S.write_file("hm-app-template", "/home/sprite/app/tiny.py", TINY)
     S.put_service("hm-app-template", "http", 8080, shell="python3 /home/sprite/app/tiny.py",
-                  description="Elf app http service")
+                  description="Pixie app http service")
     ok("template.service", wait_http(S, "hm-app-template", 8080))
     r = S.exec("hm-app-template", "python3 --version; which pdftotext curl sqlite3; sprite-env --help 2>&1 | head -40", timeout_ms=30000)
     ok("template.tools", r["stdout"][:900])

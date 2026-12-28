@@ -48,11 +48,11 @@ try:
         f = find("hm-hub", p); ok(f"find.{p}", {"match": f.get("match"), "gw": (f.get("connector") or {}).get("gateway_base_url"), "snippet": ((f.get("connector") or {}).get("usage_snippet") or "")[:300], "raw": f.get("raw")})
     dg = (find("hm-hub", "deepgram").get("connector") or {}).get("gateway_base_url")
     if dg:
-        r = S.exec("hm-hub", f"curl -s -m 60 -X POST '{dg}/v1/speak?model=aura-2-thalia-en' -H 'content-type: application/json' -d '{{\"text\":\"Hello, this is Elf. Nothing suspicious found.\"}}' -o /tmp/elf.mp3 -w '%{{http_code}} %{{size_download}}'; file /tmp/elf.mp3 2>/dev/null | head -c 200", timeout_ms=90000)
+        r = S.exec("hm-hub", f"curl -s -m 60 -X POST '{dg}/v1/speak?model=aura-2-thalia-en' -H 'content-type: application/json' -d '{{\"text\":\"Hello, this is Pixie. Nothing suspicious found.\"}}' -o /tmp/pixie.mp3 -w '%{{http_code}} %{{size_download}}'; file /tmp/pixie.mp3 2>/dev/null | head -c 200", timeout_ms=90000)
         ok("V8.tts", r["stdout"][:300] + r["stderr"][:200])
-        r = S.exec("hm-hub", f"curl -s -m 90 -X POST '{dg}/v1/listen?model=nova-3&language=en&smart_format=true' -H 'content-type: audio/mpeg' --data-binary @/tmp/elf.mp3 | head -c 1200", timeout_ms=120000)
+        r = S.exec("hm-hub", f"curl -s -m 90 -X POST '{dg}/v1/listen?model=nova-3&language=en&smart_format=true' -H 'content-type: audio/mpeg' --data-binary @/tmp/pixie.mp3 | head -c 1200", timeout_ms=120000)
         ok("V8.stt", r["stdout"][:800] + r["stderr"][:200])
-        r = S.exec("hm-hub", f"curl -s -m 60 -X POST '{dg}/v1/speak?model=aura-2-thalia-en' -H 'content-type: application/json' -d '{{\"text\":\"नमस्ते, यह एल्फ है\"}}' -o /tmp/elf_hi.mp3 -w '%{{http_code}} %{{size_download}}'; curl -s -m 60 '{dg}/v1/models' | head -c 1500", timeout_ms=90000)
+        r = S.exec("hm-hub", f"curl -s -m 60 -X POST '{dg}/v1/speak?model=aura-2-thalia-en' -H 'content-type: application/json' -d '{{\"text\":\"नमस्ते, यह एल्फ है\"}}' -o /tmp/pixie_hi.mp3 -w '%{{http_code}} %{{size_download}}'; curl -s -m 60 '{dg}/v1/models' | head -c 1500", timeout_ms=90000)
         ok("V8.hindi_and_models", r["stdout"][:1600])
     wo = (find("hm-hub", "custom_api").get("connector") or {}).get("gateway_base_url")
     if wo:
@@ -65,7 +65,7 @@ try:
         ok("pinecone.list_and_stats", r["stdout"][:1000])
     am = (find("hm-hub", "agentmail").get("connector") or {}).get("gateway_base_url")
     if am:
-        r = S.exec("hm-hub", f"curl -s -m 30 '{am}/v0/inboxes' | head -c 500; echo; echo ====; curl -s -m 30 '{am}/v0/inboxes/{os.environ.get('ELF_INBOX','')}/messages?limit=2' | head -c 600", timeout_ms=60000)
+        r = S.exec("hm-hub", f"curl -s -m 30 '{am}/v0/inboxes' | head -c 500; echo; echo ====; curl -s -m 30 '{am}/v0/inboxes/{os.environ.get('PIXIE_INBOX','')}/messages?limit=2' | head -c 600", timeout_ms=60000)
         ok("agentmail", r["stdout"][:1100])
 except Exception as e: fail("hub.connectors", e); traceback.print_exc()
 

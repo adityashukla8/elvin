@@ -22,10 +22,10 @@ class KitTests(unittest.TestCase):
         self.assertIn(b"350", body)
 
     def test_summary_and_about(self):
-        code, ctype, body = app.handle("GET", "/elf/summary", b"")
+        code, ctype, body = app.handle("GET", "/pixie/summary", b"")
         self.assertEqual(ctype, "application/json")
         self.assertIn(b"Left to pay", body)
-        code, ctype, body = app.handle("GET", "/elf/about", b"")
+        code, ctype, body = app.handle("GET", "/pixie/about", b"")
         self.assertIn(b"bills", body)
 
     def test_edit_tick_and_safe_return(self):

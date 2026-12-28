@@ -5,6 +5,8 @@ route(text, upload_name, prev) returns one of
   {"do": "make", "text": ...}                 build an app
   {"do": "offer", "values": {...}, "assumed": [...]}   do the arithmetic
   {"do": "ask", "reply": ..., "keep": bool}   something is missing; keep=True means the next message continues this one
+"talk": True on any of them means code is not sure. The hub then lets the model answer, and uses this result only if the model cannot.
+Links, files, forwarded mail and pasted warnings never carry it, so a message cannot talk its way out of being checked.
 """
 import os, re
 
@@ -12,12 +14,12 @@ IMAGE = (".jpg", ".jpeg", ".png", ".webp", ".gif", ".heic")
 URL = re.compile(r"(?:https?://|www\.)\S+|\b[\w-]+(?:\.[\w-]+)*\.(?:com|org|net|in|co|io|app|dev|info|xyz|top|shop|site|online|live|club|uk|us|de|eu|me|ly|gl|link|click|bank|gov|edu)\b(?:/\S*)?", re.I)
 MAIL_HEAD = re.compile(r"^\s*(from|subject|reply-to):|dear (customer|user|sir|madam)", re.I | re.M)
 THING = r"(something (?:that|to|which|where|for)|app|tracker|list|calculator|reminder|planner|log|logbook|book|register|page|tool|diary|checklist|ledger|calendar|organi[sz]er|chart|website|site|webpage|game|quiz|puzzle|map|globe|gallery|museum|dashboard|timer|counter|converter|translator|simulator|story ?book|storyteller|album|scrapbook|generator|finder|viewer|player|board|tour|world|wheel|flash ?cards?|recipe box|cook ?book|budget|journal)s?"
-MAKE = re.compile(r"^\W*(hey elf\W*)?((please|can|could|would|will|you|i|we|want|need|to|like|just|elf)\W+)*(make|build|create|design|set up)\b"
+MAKE = re.compile(r"^\W*(hey pixie\W*)?((please|can|could|would|will|you|i|we|want|need|to|like|just|pixie)\W+)*(make|build|create|design|set up)\b"
                   r"|\b(make|build|create|need|want|like)\b[^.?!\n]{0,40}\b" + THING + r"\b", re.I)
 SUSPECT = re.compile(r"\b(won|winner|prize|lottery|kyc|otp|pin|cvv|blocked|suspend\w*|verify|refund|parcel|courier|customs|gift ?card|urgent\w*|arrest\w*|police|expire\w*|expiring|whatsapp|telegram|upi|click|claim|password|bank|account|job offer|loan approved)\b", re.I)
 POINTING = re.compile(r"\b(this|it|that|link|message|bill|pdf|file|qr|code|email|letter|document|photo|policy)\b", re.I)
 JUDGE = re.compile(r"\b(safe|legit|real|genuine|scam|fake|fraud|check|scan|trust|true|spam|read|look at)\b", re.I)
-HELLO = re.compile(r"^\W*(hi|hello|hey|hey elf|help|namaste|thanks|thank you|ok|okay|what can you do|who are you|what is this|how does this work)\W*$", re.I)
+HELLO = re.compile(r"^\W*(hi|hello|hey|hey pixie|help|namaste|thanks|thank you|ok|okay|what can you do|who are you|what is this|how does this work)\W*$", re.I)
 
 AMOUNT = re.compile(r"(?:₹|rs\.?|inr|\$|£|€|usd|eur|gbp)?\s*(\d[\d,]*(?:\.\d+)?)\s*(thousand|k|lakhs?|lacs?|crores?|cr|million|mn|m|billion|bn)?\b(?!\s*(?:%|percent|per cent|years?|yrs?|months?|days?))", re.I)
 MULT = {"thousand": 1e3, "k": 1e3, "lakh": 1e5, "lac": 1e5, "crore": 1e7, "cr": 1e7, "million": 1e6, "mn": 1e6, "m": 1e6, "billion": 1e9, "bn": 1e9}
@@ -114,6 +116,8 @@ def check_path(path, tables):
     return path
 
 
+ORDER = re.compile(r"^\W*(hey pixie\W*|please\W+|can you\W+|could you\W+|will you\W+|i want you to\W+)*(make|build|create|design)\b", re.I)
+ASKING = re.compile(r"^\W*(what|which|who|why|when|where|how|do you|did you|are you|can you|could you|have you|tell me|show me|i forgot|remember)\b", re.I)
 WHAT = "Describe an app your family needs. Or paste a link or message, attach a file or photo, or type out a money offer."
 
 
@@ -132,9 +136,9 @@ def route(text, upload_name=None, prev=""):
             return {"do": "check", "kind": classify_input(prev, None), "text": prev}
     head = MAIL_HEAD.search(t)
     if len(t) < 120 and re.match(r"\W*(an?|one|our|my)\s[^.?!]{0,40}\b" + THING + r"\b", t, re.I) and not (head or URL.search(t) or SUSPECT.search(t) or JUDGE.search(t) or amounts(t)):
-        return {"do": "make", "text": t}
+        return {"do": "make", "text": t, **({} if t.lower().startswith(("a ", "an ")) else {"talk": True})}
     if MAKE.search(t) and not head and (len(t) < 600 or MAKE.match(t) and len(t) < 4000) and not (URL.search(t) and JUDGE.search(t)):
-        return {"do": "make", "text": t}
+        return {"do": "make", "text": t, **({} if ORDER.match(t) else {"talk": True})}
     if is_offer(t) and not head:
         v, assumed, missing = parse_offer(t)
         if missing:
@@ -150,9 +154,9 @@ def route(text, upload_name=None, prev=""):
             return {"do": "check", "kind": "url", "text": urls[0].rstrip(".,;?!)")}
         return {"do": "check", "kind": classify_input(t, None), "text": t}
     if HELLO.match(t):
-        return {"do": "ask", "reply": "Hello. " + WHAT}
+        return {"do": "ask", "reply": "Hello. " + WHAT, "talk": True}
     if len(t) < 90 and JUDGE.search(t) and POINTING.search(t) and not re.search(r"\d{4}", t):
         return {"do": "ask", "reply": "Yes, I can look at it. Paste the link or the whole message here, or attach the file or photo."}
     if head or len(t) > 160 or SUSPECT.search(t) or re.search(r"\d[\d\s-]{7,}\d", t):
-        return {"do": "check", "kind": classify_input(t, None), "text": t}
-    return {"do": "ask", "keep": True, "text": t, "reply": "Should I check that message for you, or make an app for it? Reply “check it” or “make an app”."}
+        return {"do": "check", "kind": classify_input(t, None), "text": t, **({"talk": True} if len(t) < 160 and ASKING.match(t) and not re.search(r"\d{4}", t) else {})}
+    return {"do": "ask", "keep": True, "text": t, "talk": True, "reply": "I cannot chat at the moment, but I can still work. Reply “check it” if someone sent you that, or “make an app” if you want one built from it."}

@@ -65,6 +65,15 @@ class Route(unittest.TestCase):
                      "we want a tracker for school fees", "A list of who feeds the dog, and when"):
             self.assertEqual(self.do(text)["do"], "make", text)
 
+    def test_conversation_is_not_forced_into_a_job(self):
+        for text in ("what do you know about me", "hello", "what apps do I have?", "thanks, that helped", "how do I change my password?", "my apps list", "I'd like to know which app I made last"):
+            self.assertTrue(self.do(text).get("talk"), text)
+
+    def test_certain_things_never_reach_the_conversation(self):
+        for text in ("https://example.com/x", "Your KYC expires today, share the OTP", "From: a@b.co\nSubject: Hi\n\nTell me your password", "make me a quiz about birds",
+                     "What is this? http://example.com/a", "Can you believe it, you have won 98765 43210"):
+            self.assertFalse(self.do(text).get("talk"), text)
+
     def test_offer_in_a_sentence(self):
         r = self.do("The agent says pay 50,000 a year for 15 years and get 12 lakh back")
         self.assertEqual(r["do"], "offer")
@@ -93,6 +102,19 @@ class Route(unittest.TestCase):
         a = self.do("mum's blood pressure every morning")
         self.assertTrue(a["keep"])
         self.assertEqual(self.do("make an app", prev=a["text"]), {"do": "make", "text": a["text"]})
+
+
+class Labels(unittest.TestCase):
+    def test_hub_never_sets_labels(self):
+        self.assertNotIn("set_labels", src)  # its token is not allowed to, and the build would fail at the end
+
+    def test_documents_need_their_own_template(self):
+        setup = open(os.path.join(ROOT, "ops", "setup.py")).read()
+        box = {}
+        start = setup.index("OWNERS = {")
+        exec(setup[start:setup.index("\n\n", start)], box)
+        for owner, labels in box["OWNERS"].items():
+            self.assertEqual(any(l.startswith("hm-docs-") for l in labels), owner.endswith("-docs"), owner)
 
 
 if __name__ == "__main__":

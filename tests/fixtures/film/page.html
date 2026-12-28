@@ -1,5 +1,5 @@
 <!doctype html><html lang="en" data-theme="morning"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Explain it to me</title>
-<link rel="stylesheet" href="lib/elf.css"><script src="lib/illo.js"></script><script src="lib/scenes.js"></script>
+<link rel="stylesheet" href="lib/pixie.css"><script src="lib/illo.js"></script><script src="lib/scenes.js"></script>
 <style>main{min-height:100dvh;align-content:start;padding:var(--s);display:grid;gap:20px;max-width:1180px;margin:auto;justify-items:center}header{text-align:center;display:grid;gap:8px;justify-items:center}#state:empty{display:none}</style></head><body><main>
 <header><h1>Explain it to me</h1><p>Paste anything. It becomes a short film.</p></header>
 <form class="askbar" id="form"><label class="vh" for="text">What should the film explain?</label><textarea class="field" id="text" rows="2" maxlength="6000" placeholder="A question, a message, a page from a book"></textarea><button class="btn" id="make">Make film</button></form>
@@ -7,8 +7,8 @@
 <script>
 const $=id=>document.getElementById(id); let film=null; Illo.backdrop(document.body,{sky:"morning",ground:"hills",horizon:.8,items:[{draw:"balloon",x:82,y:62,size:26},{draw:"tree",x:12,y:91,size:24},{draw:"house",x:34,y:93,size:18},{draw:"people",x:66,y:96,size:17}]});
 function show(d){ if(film) film.close(); film=Scenes($("film"),d.film,{title:d.title,lang:d.lang}); $("film").scrollIntoView({block:"nearest"}); }
-async function list(){ const rows=await Elf.rows("films"); $("old").replaceChildren(...rows.map(r=>{ const b=document.createElement("button"); b.className="pick"; b.textContent=r.title; b.onclick=()=>show(JSON.parse(r.script)); return b; })); return rows; }
-$("form").onsubmit=async e=>{ e.preventDefault(); const q=$("text").value.trim(); if(!q) return; Elf.sound(); $("make").disabled=true; $("state").className="busy"; $("state").textContent="Writing and drawing the film, about a minute";
- try{ const d=await Elf.ask("Explain this to someone who knows nothing about it, in 6 to 9 scenes that take about a minute. Open with the question or the surprise, end with what to remember. TEXT: "+q,{shape:{title:"text: up to six words",lang:"text: two letter code of the language used",film:"@scenes"}}); await Elf.add("films",{title:d.title,script:JSON.stringify(d)}); show(d); film.play(); $("state").textContent=""; $("text").value=""; list(); }catch(x){ $("state").textContent=x.message; } $("state").className=""; $("make").disabled=false; };
+async function list(){ const rows=await Pixie.rows("films"); $("old").replaceChildren(...rows.map(r=>{ const b=document.createElement("button"); b.className="pick"; b.textContent=r.title; b.onclick=()=>show(JSON.parse(r.script)); return b; })); return rows; }
+$("form").onsubmit=async e=>{ e.preventDefault(); const q=$("text").value.trim(); if(!q) return; Pixie.sound(); $("make").disabled=true; $("state").className="busy"; $("state").textContent="Writing and drawing the film, about a minute";
+ try{ const d=await Pixie.ask("Explain this to someone who knows nothing about it, in 6 to 9 scenes that take about a minute. Open with the question or the surprise, end with what to remember. TEXT: "+q,{shape:{title:"text: up to six words",lang:"text: two letter code of the language used",film:"@scenes"}}); await Pixie.add("films",{title:d.title,script:JSON.stringify(d)}); show(d); film.play(); $("state").textContent=""; $("text").value=""; list(); }catch(x){ $("state").textContent=x.message; } $("state").className=""; $("make").disabled=false; };
 list().then(r=>r[0]&&show(JSON.parse(r[0].script)));
 </script></body></html>

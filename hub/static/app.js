@@ -9,10 +9,21 @@
       chunks=[]; rec=new MediaRecorder(stream); rec.ondataavailable=function(e){chunks.push(e.data)};
       rec.onstop=async function(){ stream.getTracks().forEach(function(t){t.stop()}); mic.classList.remove('on'); mic.querySelector('span').textContent='Speak'; if(hint) hint.textContent='Listening done…';
         var fd=new FormData(); fd.append('audio', new Blob(chunks,{type:rec.mimeType||'audio/webm'}), 'say.webm');
-        try{ var r=await fetch('/elf/voice',{method:'POST',body:fd}); var d=await r.json(); if(d.transcript){ target.value=(target.value?target.value+' ':'')+d.transcript; if(hint) hint.textContent='Check the words, then send.'; } else if(hint){ hint.textContent=d.error||'Nothing heard.'; } }catch(e){ if(hint) hint.textContent='Could not reach the voice service.'; } };
+        try{ var r=await fetch('/pixie/voice',{method:'POST',body:fd}); var d=await r.json(); if(d.transcript){ target.value=(target.value?target.value+' ':'')+d.transcript; if(hint) hint.textContent='Check the words, then send.'; } else if(hint){ hint.textContent=d.error||'Nothing heard.'; } }catch(e){ if(hint) hint.textContent='Could not reach the voice service.'; } };
       rec.start(); mic.classList.add('on'); mic.querySelector('span').textContent='Stop'; if(hint) hint.textContent='Listening… press Stop when done.';
     });
   }
+  // forms marked data-live save without leaving the page, and always say how it went
+  document.querySelectorAll('form[data-live]').forEach(function(f){ var b=f.querySelector('[type=submit]'), out=f.querySelector('[role=status]'), label=b.textContent;
+    function tell(kind,text){ out.className='flash '+kind; out.textContent=text; out.hidden=false; out.scrollIntoView({block:'nearest'}); }
+    f.addEventListener('input',function(){ out.hidden=true; });
+    f.addEventListener('submit',async function(e){ e.preventDefault(); if(b.disabled) return; b.disabled=true; b.textContent='Saving…'; out.hidden=true;
+      try{ var r=await fetch(f.action,{method:'POST',body:new FormData(f),headers:{'x-pixie':'1'}}), d=await r.json().catch(function(){ return {}; }); if(r.ok&&d.ok) tell('ok',f.dataset.live); else tell('bad',d.error||'That was not saved. Please try again in a minute.'); }
+      catch(x){ tell('bad','That was not saved, because the connection dropped. Check it and press Save again.'); }
+      b.disabled=false; b.textContent=label; }); });
+  // every other form shows that it is working, and cannot be sent twice
+  document.querySelectorAll('.narrow form:not([data-live])').forEach(function(f){ f.addEventListener('submit',function(e){ if(e.defaultPrevented) return; if(f.dataset.sent){ e.preventDefault(); return; } f.dataset.sent=1; var b=e.submitter; if(b){ setTimeout(function(){ b.disabled=true; b.textContent='Working…'; },0); } }); });
+  addEventListener('pageshow',function(e){ if(e.persisted) location.reload(); });
   var ch=$('#change'); if(ch && ch.dataset.status==='building'){ var cid=ch.dataset.cid; var t2=setInterval(async function(){ try{ var d=await (await fetch('/changes/'+cid+'.json')).json(); if(d.status && d.status!=='building'){ clearInterval(t2); location.reload(); } }catch(e){} }, 2500); }
   // landing page: the three test messages
   document.querySelectorAll('[data-tabs]').forEach(function(box){ var tabs=[].slice.call(box.querySelectorAll('[role=tab]')); document.documentElement.classList.add('js');

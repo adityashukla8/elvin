@@ -59,11 +59,11 @@ def main():
     from playwright.sync_api import sync_playwright
     t0, errs, noise = time.time(), [], []
     log = open(os.path.join(APP, "serve.log"), "w")
-    srv = subprocess.Popen([sys.executable, os.path.join(KIT, "serve.py")], env={**os.environ, "APP_DIR": APP, "PORT": str(PORT), "ELF_TEST": "1"}, stdout=log, stderr=log)
+    srv = subprocess.Popen([sys.executable, os.path.join(KIT, "serve.py")], env={**os.environ, "APP_DIR": APP, "PORT": str(PORT), "PIXIE_TEST": "1"}, stdout=log, stderr=log)
     try:
         for _ in range(40):
             try:
-                urllib.request.urlopen(URL + "elf/about", timeout=3).read()
+                urllib.request.urlopen(URL + "pixie/about", timeout=3).read()
                 break
             except Exception:
                 if srv.poll() is not None:

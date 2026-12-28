@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Elf checker. Runs on a throwaway Sprite that holds nothing of the family's.
+"""Pixie checker. Runs on a throwaway Sprite that holds nothing of the family's.
 
 Usage: python3 run.py JOBDIR
 JOBDIR/input.json: {"kind": "url"|"qr"|"file"|"email"|"text", "url": ..., "text": ..., "file": "name",
@@ -307,7 +307,7 @@ def classify_url(r):
     if not r.get("final_url"):
         level = max_level(level, "unknown"); reasons.append("the page could not be opened, it may be down or already taken offline")
     elif r.get("human_check"):
-        reasons.append("the site first asks visitors to prove they are human, so Elf saw only that page")
+        reasons.append("the site first asks visitors to prove they are human, so Pixie saw only that page")
         if level == "clear" and not own_address(r["final_host"]):
             level = "unknown"
     if level == "clear" and own_address(r.get("final_host")):

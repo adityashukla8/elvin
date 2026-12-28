@@ -7,7 +7,7 @@ import re
 
 SANDBOX = "allow-scripts allow-forms allow-modals allow-pointer-lock allow-downloads"
 ALLOW = "camera; microphone; geolocation; fullscreen; accelerometer; gyroscope; autoplay"
-MARK = b"<!--elf-open-page-->"
+MARK = b"<!--pixie-open-page-->"
 
 # Public sources that need no account or key. An app may reach only the ones its plan names, and the host enforces that.
 # A name stands for itself and its subdomains. The second value is the hosts its pictures and sounds come from.
@@ -53,7 +53,7 @@ def allowed_hosts(wanted, named_by_member=""):
 
 
 HEAD = ('<script type="importmap">{"imports":{"three":"./lib/three.min.js","three/addons/controls/OrbitControls.js":"./lib/three.min.js",'
-        '"three/addons/controls/PointerLockControls.js":"./lib/three.min.js"}}</script><script src="elf.js"></script>')
+        '"three/addons/controls/PointerLockControls.js":"./lib/three.min.js"}}</script><script src="pixie.js"></script>')
 
 
 def assemble(html):
@@ -72,9 +72,9 @@ def scan(html):
         return "page.html has no content"
     m = re.search(r"\b(localStorage|sessionStorage|indexedDB|document\.cookie)\b", html)
     if m:
-        return f"{m.group(1)} is blocked in this page. Use Elf.get and Elf.set, or a table."
+        return f"{m.group(1)} is blocked in this page. Use Pixie.get and Pixie.set, or a table."
     if re.search(r"""<(script|link|img|audio|video|source|iframe)\b[^>]*\b(src|href)\s*=\s*["'](https?:)?//|\bfrom\s*["']https?:|\bfetch\(\s*["'`]https?:|url\(\s*["']?https?:""", html, re.I):
-        return "the page loads something straight from the internet, which the browser blocks. Use the files in lib/, Elf.web(url) for data and Elf.media(url) for pictures and sound."
+        return "the page loads something straight from the internet, which the browser blocks. Use the files in lib/, Pixie.web(url) for data and Pixie.media(url) for pictures and sound."
     if re.search(r"\bTODO\b|lorem ipsum", html):
         return "placeholder text found"
     return None

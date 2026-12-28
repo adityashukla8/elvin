@@ -37,7 +37,7 @@ class Reach(unittest.TestCase):
 class Page(unittest.TestCase):
     def test_page_is_sandboxed_and_marked(self):
         code, _, body = gallery.handle_open("GET", "/", b"")
-        self.assertTrue(openpage.MARK in body[:200] and body.index(b"elf.js") < body.index(b"lib/elf.css"))
+        self.assertTrue(openpage.MARK in body[:200] and body.index(b"pixie.js") < body.index(b"lib/pixie.css"))
         rule = openpage.csp("https://h/x/t/")
         self.assertNotIn("allow-same-origin", rule)
         self.assertNotIn("allow-top-navigation", rule)
@@ -47,7 +47,7 @@ class Page(unittest.TestCase):
         self.assertIsNone(openpage.scan(open(gallery.page_path).read()))
         for bad in ('<body><script src="https://cdn.x/y.js"></script>', "<body><script>localStorage.a=1</script>", '<body><script>fetch("https://a.b")</script>'):
             self.assertTrue(openpage.scan(bad))
-        self.assertIsNone(openpage.scan('<body><input placeholder="A todo"><script>Elf.web("https://en.wikipedia.org/x")</script>'))
+        self.assertIsNone(openpage.scan('<body><input placeholder="A todo"><script>Pixie.web("https://en.wikipedia.org/x")</script>'))
 
     def test_rows_settings_and_files(self):
         call = lambda m, p, d=None: gallery.handle_open(m, p, json.dumps(d).encode() if d is not None else b"")
@@ -169,7 +169,7 @@ class Audience(unittest.TestCase):
         self.assertIn('lang="en"', openpage.dress('<html lang="en">', spec))
 
     def test_every_style_exists(self):
-        css, doc = (open(os.path.join(ROOT, "kit", f)).read() for f in ("lib/elf.css", "OPEN.md"))
+        css, doc = (open(os.path.join(ROOT, "kit", f)).read() for f in ("lib/pixie.css", "OPEN.md"))
         for style in openpage.STYLES:
             self.assertIn(style, css), self.assertIn(style, doc), self.assertIn(f'"{style}"', builder.SPEC_SYSTEM)
 

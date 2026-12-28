@@ -7,7 +7,7 @@ def home(ctx):
     nxt = next((r for r in rows if (days_until(r["due"]) or 0) >= 0), None)
     return ctx.page(
         ctx.hero("Next premium", money(nxt["premium"]), sub=f"{nxt['name']}, {due_words(nxt['due'])[0].lower()}") if nxt else "",
-        ctx.list(rows, "name", table=pol, sub=["covers", "agent"], amount="premium", due="due", empty="No policies yet", empty_sub="Add one and Elf will keep its due date in view."),
+        ctx.list(rows, "name", table=pol, sub=["covers", "agent"], amount="premium", due="due", empty="No policies yet", empty_sub="Add one and Pixie will keep its due date in view."),
         ctx.stats([("Policies", len(rows)), ("A year", money(sum(r["premium"] for r in rows)))]) if rows else "",
         ctx.form(pol, submit="Add a policy"))
 @app.summary

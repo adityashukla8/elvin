@@ -1,15 +1,15 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>{% block title %}Elf on the Shelf{% endblock %}</title>
-<meta name="description" content="Elf is a family assistant. It opens suspicious links, files and offers on a throwaway computer, and builds the small private apps a home needs.">
-<meta property="og:title" content="Elf on the Shelf"><meta property="og:description" content="Send it to Elf before you open it.">
+<title>{% block title %}Pixie{% endblock %}</title>
+<meta name="description" content="Pixie is a family assistant. It opens suspicious links, files and offers on a throwaway computer, and builds the small private apps a home needs.">
+<meta property="og:title" content="Pixie"><meta property="og:description" content="Send it to Pixie before you open it.">
 <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
 <link rel="preload" href="/static/fonts/brygada-latin.woff2" as="font" type="font/woff2" crossorigin><link rel="preload" href="/static/fonts/onest-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/static/app.css?v={{ asset_v }}">{% block head %}{% endblock %}
 </head><body class="{% block bodyclass %}inner{% endblock %}">
 <a class="skip" href="#main">Skip to content</a>
-{% block chrome %}<header class="bar"><div class="wrap bar-in"><a href="/" class="brand">{% with size=36 %}{% include "_face.html" %}{% endwith %}<span>Elf</span></a>
+{% block chrome %}<header class="bar"><div class="wrap bar-in"><a href="/" class="brand">{% with size=36 %}{% include "_face.html" %}{% endwith %}<span>Pixie</span></a>
 <nav aria-label="Main">{% block navlinks %}{% endblock %}</nav>
-<div class="bar-end">{% if guest %}<a href="/auth/login" class="link">Family sign-in</a>{% else %}{% if me.admin %}<a href="/board" class="link wide">Board</a>{% endif %}<a href="/me" class="link">About you</a><a href="/auth/logout" class="link wide">Sign out<span class="vh"> {{ me.name }}</span></a>{% endif %}{% block cta %}<a href="/try" class="btn primary small">Open Elf</a>{% endblock %}</div></div></header>{% endblock %}
+<div class="bar-end">{% if guest %}<a href="/auth/login" class="link">Family sign-in</a>{% else %}{% if me.admin %}<a href="/board" class="link wide">Board</a>{% endif %}<a href="/me" class="link">About you</a><a href="/auth/logout" class="link wide">Sign out<span class="vh"> {{ me.name }}</span></a>{% endif %}{% block cta %}<a href="/try" class="btn primary small">Open Pixie</a>{% endblock %}</div></div></header>{% endblock %}
 {% block body_outer %}<main id="main" class="wrap narrow">{% block body %}{% endblock %}</main>{% endblock %}
 {% block scripts %}<script src="/static/app.js?v={{ asset_v }}"></script>{% endblock %}
 </body></html>
