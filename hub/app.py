@@ -201,7 +201,10 @@ def callback(request: Request, code: str = "", state: str = "", error: str = "")
     if error or len(pk) != 2 or pk[1] != state or not code:
         return render("message.html", request, title="Sign-in did not complete", text=error or "Please try again.")
     st, d = svc.workos_exchange(code, pk[0])
-    email = ((d.get("user") or {}).get("email") or "").lower() if st == 200 else ""
+    if st != 200:
+        event("signin_failed", "guest", {"status": st, "error": str(d.get("error") or d.get("code") or "")[:80]})
+        return render("message.html", request, title="Sign-in did not complete", text="The sign-in service did not accept the code. Please press Family sign-in and try again.")
+    email = ((d.get("user") or {}).get("email") or "").lower()
     member = next((k for k, m in MEMBERS.items() if m["email"] and m["email"] == email), None)
     if not member:
         return render("message.html", request, title="This email is not in the family", text="Only the three family members can sign in. Guests can still use the page without signing in.")
