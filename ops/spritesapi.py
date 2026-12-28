@@ -218,6 +218,12 @@ class Sprites:
         out = self._req("GET", f"/sprites/{name}/checkpoints")
         return out.get("checkpoints", out) if isinstance(out, dict) else out
 
+    def latest_checkpoint(self, name, prefix=None):
+        """Newest checkpoint id by creation time, optionally among ids starting with prefix."""
+        cps = [c for c in (self.checkpoints(name) or []) if not prefix or str(c.get("id", "")).startswith(prefix)]
+        cps.sort(key=lambda c: c.get("create_time") or c.get("created_at") or "")
+        return cps[-1]["id"] if cps else None
+
     def restore(self, name, cid):
         return self._req("POST", f"/sprites/{name}/restore", body={"id": cid}, timeout=300)
 

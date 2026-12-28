@@ -111,9 +111,9 @@ def recall(namespaces, query, top_k=3):
     for ns in namespaces:
         st, d = _pc(f"/namespaces/{ns}/documents/search", {"top_k": top_k, "score_by": [{"type": "embed", "fields": ["text"], "query": query[:1000]}], "include_fields": ["text", "kind", "owner", "level", "when"]})
         if st == 200:
-            for hit in (d.get("result") or {}).get("hits") or d.get("hits") or []:
-                fields = hit.get("fields") or hit.get("document") or hit
-                out.append({"ns": ns, "score": hit.get("_score") or hit.get("score"), "id": hit.get("_id") or hit.get("id"), **{k: fields.get(k) for k in ("text", "kind", "owner", "level", "when") if isinstance(fields, dict)}})
+            for hit in d.get("matches") or (d.get("result") or {}).get("hits") or []:
+                fields = hit.get("fields") or hit
+                out.append({"ns": ns, "score": hit.get("_score") or hit.get("score"), "id": hit.get("_id") or hit.get("id"), **{k: fields.get(k) for k in ("text", "kind", "owner", "level", "when")}})
     out.sort(key=lambda h: -(h.get("score") or 0))
     return out[:top_k]
 

@@ -278,9 +278,7 @@ def run_check(jid, member, req):
     sprite = f"hm-x-check-{jid}"
     result = None
     try:
-        cps = S.checkpoints(tmpl)
-        cp = (cps[-1]["id"] if isinstance(cps, list) and cps else "v3")
-        S.fork(tmpl, cp, sprite)
+        S.fork(tmpl, S.latest_checkpoint(tmpl) or "v1", sprite)
         job_update(jid, step="opening it on the throwaway computer")
         inp = {"kind": kind, "sealed": sealed}
         if req.get("file"):
@@ -361,7 +359,7 @@ def narrate(kind, result, member):
         return d["text"]
     reasons = v.get("reasons") or []
     head = LEVEL_WORDS.get(v.get("level"), "")
-    body = reasons[0] if reasons else ""
+    body = reasons[0] if reasons else ({"clear": "nothing on it asks for money, codes or passwords", "unknown": "try again in a minute"}.get(v.get("level"), ""))
     if result.get("memory"):
         m = result["memory"][0]
         body += f". {MEMBERS.get(m.get('owner'), {}).get('name', 'Someone')} was sent something like this on {m.get('when')}"
@@ -540,8 +538,7 @@ def run_make(jid, owner, text):
         sprite = app_sprite_name(owner, slug)
         job_update(jid, step=f"forking a sealed computer for '{spec.get('title')}'")
         tmpl = APP_TEMPLATE.format(owner=owner if owner in MEMBERS else "guest")
-        cps = S.checkpoints(tmpl)
-        S.fork(tmpl, cps[-1]["id"] if isinstance(cps, list) and cps else "v1", sprite)
+        S.fork(tmpl, S.latest_checkpoint(tmpl) or "v1", sprite)
         job_update(jid, step="writing the app")
         st, files = svc.builder("/code", {"spec": spec, "kit_doc": KIT_DOC})
         if st != 200:
@@ -813,13 +810,13 @@ def undo(request: Request, slug: str, how: str = Form("last")):
                     c.execute("UPDATE apps SET current=? WHERE slug=?", (vs[i - 1], slug))
                 event("undo", member, {"slug": slug, "to": vs[i - 1]})
         else:
-            cps = [c for c in (S.checkpoints(a["sprite"]) or []) if str(c.get("id", "")).startswith("night-")]
-            if cps:
-                S.restore(a["sprite"], cps[-1]["id"])
+            night = S.latest_checkpoint(a["sprite"], prefix="night-")
+            if night:
+                S.restore(a["sprite"], night)
                 cur = S.exec(a["sprite"], "cat /home/sprite/app/current", timeout_ms=30000)["stdout"].strip() or "v1"
                 with db() as c:
                     c.execute("UPDATE apps SET current=? WHERE slug=?", (cur, slug))
-                event("restore", member, {"slug": slug, "checkpoint": cps[-1]["id"]})
+                event("restore", member, {"slug": slug, "checkpoint": night})
     except Exception as e:
         event("undo_failed", member, {"slug": slug, "error": str(e)[:200]})
     return RedirectResponse(f"/apps/{slug}/card", status_code=303)
@@ -835,11 +832,9 @@ def handon(request: Request, slug: str, to: str = Form("guest")):
     sprite = app_sprite_name(to, slug.split("-", 1)[1] + "-copy")
     try:
         S.checkpoint(a["sprite"], f"handon-{uuid.uuid4().hex[:4]}", "copy for " + to)
-        cps = S.checkpoints(a["sprite"])
         # copies start from the receiver's template so labels are the receiver's, then get the code only
         tmpl = APP_TEMPLATE.format(owner=to)
-        tcps = S.checkpoints(tmpl)
-        S.fork(tmpl, tcps[-1]["id"], sprite)
+        S.fork(tmpl, S.latest_checkpoint(tmpl) or "v1", sprite)
         files = {"app_py": S.exec(a["sprite"], f"cat /home/sprite/app/versions/{a['current']}/app.py", timeout_ms=30000)["stdout"],
                  "checks": json.loads(S.exec(a["sprite"], f"cat /home/sprite/app/versions/{a['current']}/checks.json", timeout_ms=30000)["stdout"] or "[]"),
                  "about": json.loads(S.exec(a["sprite"], f"cat /home/sprite/app/versions/{a['current']}/about.json", timeout_ms=30000)["stdout"] or "{}")}
