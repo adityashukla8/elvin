@@ -33,6 +33,7 @@
     top.appendChild(el('h2','',r.level_word||'Could not check'));
     var say1=r.spoken||''; if(r.level_word && say1.indexOf(r.level_word+'.')===0) say1=say1.slice(r.level_word.length+1).trim();
     if(say1) top.appendChild(el('p','',cap(say1)+(/[.!?]$/.test(say1)?'':'.')));
+    if(r.sprite) top.insertBefore(el('p','apart','Opened on a throwaway computer, not yours. That computer is now destroyed.'), top.children[1]||null);
     top.appendChild(hear(r.spoken||r.level_word||'')); d.appendChild(top);
     if((r.details||[]).length){ var dl=el('dl','bill'); r.details.forEach(function(x){ dl.appendChild(el('div','',null,el('dt','',x.label),el('dd','',x.value))); }); d.appendChild(el('section','',null,el('h3','','What the document says'),dl)); }
     var ul=el('ul','reasons'), seen=say1.toLowerCase(); function li(t){ ul.appendChild(el('li','',cap(t))); }

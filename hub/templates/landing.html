@@ -5,9 +5,8 @@
 <section class="hero"><div class="wrap hero-in"><div class="hero-copy">
 <h1>Elvin makes Apps on the <span class="flyw"><span class="fly">Fly</span><svg viewBox="0 0 120 12" preserveAspectRatio="none" aria-hidden="true"><defs><linearGradient id="brow"><stop offset="0" stop-color="var(--fly-ink)"/><stop offset=".55" stop-color="var(--fly-mid)"/><stop offset="1" stop-color="var(--fly-teal)"/></linearGradient></defs><path d="M1 9.500C30 3.500 76 1 119 5.500 78 4.500 34 6.500 2.500 11.500 0 11.800-.5 9.900 1 9.500Z" fill="url(#brow)"/></svg></span></h1>
 <p class="lede">Say what your home needs. Elvin builds a private app for it, on a computer of its own.</p>
-<div class="acts"><a href="/try" class="btn primary">Make an app</a><a href="#apps" class="btn quiet">Open a sample</a></div></div>
-{% include "_scene.html" %}</div>
-<svg class="clouds" viewBox="0 0 1440 160" preserveAspectRatio="none" aria-hidden="true"><path d="M0 90c60-50 150-50 200-8 40-60 170-66 220-6 60-46 150-34 180 14 60-54 190-56 240 0 50-44 140-44 180 2 60-60 190-54 230 0 60-40 140-34 190 8v60H0Z"/></svg></section>
+<div class="acts"><form action="/try" method="get" class="mini"><label class="vh" for="need">What your home needs</label><input id="need" name="q" type="text" autocomplete="off" placeholder="Show me which medicines I took today"><button class="btn primary" type="submit">Make an app</button></form><a href="#apps" class="btn quiet">Open a sample app</a></div></div></div>
+{% include "_scene.html" %}</section>
 
 <section class="band" id="apps"><div class="wrap">
 <div class="head"><h2>No app store has these</h2><p>They are too small and too personal for a company to make. You and your friends can make them by asking.</p></div>
