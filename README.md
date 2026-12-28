@@ -1,28 +1,35 @@
 # Elvin
 
-**My mum, my dad and I each say "Hey Elvin" to the same page. Anything a stranger sends us is opened on a throwaway computer that holds nothing of ours. Any small app we ask for runs on its own computer with the internet switched off.**
+**A personal agent for each member of a family. Say what you need, and Elvin builds a private app for it on a computer of its own. Send it a link, file, QR code or message, and Elvin opens it on a throwaway computer instead of yours.**
 
 Built for [Fly.io Hack-mas 2026](https://fly.io/hackmas/) on Sprites 2, by one person, for one family.
 
 - Live: `https://http--hm-hub--default--aditya-shukla-772.sprites.app` (guests need no sign-in)
-- Video: coming
 - Numbers: see [Numbers](#numbers) below, measured on our own accounts
 
-## Two things Elvin does
+## What Elvin does
 
-**Hey Elvin, is this legit?** Paste a link, a message, or attach a picture of a QR code, a file, or a forwarded email.
+**Makes small apps.** Ask in one sentence, typed or spoken. Elvin writes the app, tests it, repairs what fails, and gives it its own Sprite with a deny-all or allowlisted network. A change is tried on a fork of the live app with its data, then kept or dropped. Undo puts the last version back, and "Back to last night" restores the nightly checkpoint.
 
-| You send | What happens on a fresh Sprite | What you hear |
-| --- | --- | --- |
-| A link | A real browser opens it, records where it really goes and what it asks for, types nothing, takes a picture | "This is not your bank. The site is nine days old and asks for your card PIN." |
-| A QR code | The code is decoded. A payment code is named as one | "This code asks you to pay 2,500 to a stranger. You never scan a code to receive money." |
-| A file | Opened on a Sprite with no internet at all. App files are read, never installed | "Do not install. It asks to read your text messages." |
-| An email | Sender, reply address, links and attachments are checked, each the same way | "Says it is Amazon but was sent from another address, and its link imitates Amazon." |
-| A money offer | Plain arithmetic, no model | "That is about 5.7 percent a year. The same money in a deposit at 7 would be more." |
+**Checks what people send you.**
 
-Code decides the verdict from what it saw. The model only puts the facts into two spoken sentences, and when the model is unavailable the facts are read out as they are. The Sprite is destroyed as soon as the answer is ready.
+| You send | What happens on a fresh Sprite |
+| --- | --- |
+| A link | A real browser opens it, records where it really goes and what it asks for, types nothing, takes a picture |
+| A QR code | The code is decoded, and a payment code is named as one |
+| A file or app | Opened with no internet at all. Archives and hidden text are inspected. App files are read, never installed |
+| An email | Sender, reply address, links and attachments are checked, each the same way |
+| A money offer | Plain arithmetic, no model |
 
-**Hey Elvin, make me an app.** "A list of where all our accounts and policies are, and who to call." Two minutes later it exists on its own Sprite, forked from a template, with the host blocking every outbound address. Changes are tried on a fork of the live app with its data, shown beside the current one, and kept only on a yes. Undo puts the last version back. "Back to last night" restores the nightly checkpoint.
+Code decides the verdict from what it saw. The model only words it. The Sprite is destroyed when the answer is ready.
+
+**Knows your papers.** Upload a policy or a bill in the chat. It is scanned on a sealed Sprite first, you see what Elvin read, and it is saved only after you approve. Then you can:
+
+- ask about it, and get an answer with the page it came from
+- have a payment message compared with it, field by field: policy number, due date, amount, phone number
+- share it with the family, or keep it to yourself
+
+The original is kept in your own Box folder. Pinecone finds the right page. When one person is sent something dangerous, the others are warned about it.
 
 ## Why this needs Sprites
 
@@ -53,22 +60,25 @@ Code decides the verdict from what it saw. The model only puts the facts into tw
 
 - `hub/`: FastAPI on the hub. Sign-in with WorkOS AuthKit using PKCE, so no secret exists on any Sprite. Voice in and out through the Deepgram connector. Checks and builds run in threads and the page polls.
 - `checker/run.py`: Playwright for pages, zbar for QR codes, pyaxmlparser for app files, poppler for PDFs, the standard library for email. Every verdict is a code rule in `classify_url`, `check_file`, `check_qr`, `check_email`.
+- `hub/papers.py`: compares a message with the facts in a saved paper. Plain code, no model.
 - `builder/server.py`: standard library HTTP service. The only process that calls the model. Writes `app.py`, `checks.json` and `about.json` from the kit documentation.
 - `kit/`: the app kit every generated app is written against. Tables, forms, totals, a voice entry button, and a documents reader. One SQLite file per app.
 - `records/server.py`: one service per family member, each bound to one Box folder, plus one for the hub.
+- `samples/`: an invented insurer's policy, an altered copy, and three text messages, used for testing and the guest demo.
 - `ops/setup.py`: creates or updates everything from this repo. `ops/checks/`: the platform and connector checks run before building.
 
 ## Numbers
 
-Measured on our own accounts. Updated daily until the deadline.
+Measured on our own accounts in December 2026.
 
 | Measure | Value |
 | --- | --- |
 | Fork to first HTTP answer | 7.2 s |
 | Link check, request to spoken verdict | 11 s |
-| Sealed file check | 8 s |
-| Checks that could not run | listed on the board |
-| First-try app builds | pending |
+| Sealed file check | about 13 s |
+| Pasted message, compared with your papers | about 15 s |
+| Screenshot of a message, read and compared | about 33 s |
+| Question about a saved paper | about 4 s |
 
 ## What it does not do
 
@@ -76,7 +86,8 @@ Measured on our own accounts. Updated daily until the deadline.
 - Elvin never calls anything safe. It says "nothing suspicious found" and lists what it checked.
 - Payment QR codes are read in UPI and EMV formats. Others are shown as text.
 - Sprites run in Virginia, so pages feel slower from far away.
-- Generated apps are small: one page, one or two tables, no internet.
+- Generated apps are small, and reach only the sites they were made with, or none.
+- Removing a paper makes Elvin forget it. The file itself stays in your Box folder.
 
 ## Run your own
 

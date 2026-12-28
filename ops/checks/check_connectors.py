@@ -96,5 +96,5 @@ try:
         except Exception as e: fail("V10.parse", e)
 except Exception as e: fail("V10", e); traceback.print_exc()
 
-json.dump(R, open("check_connectors.json", "w"), indent=1)
+json.dump(R, open("check_connectors.log", "w"), indent=1)
 print("DONE connectors")

@@ -113,5 +113,5 @@ for n in ("hm-app-chk1", "hm-app-chk2"):
     try:
         if S.exists(n): S.delete(n); ok(f"cleanup.{n}", "deleted")
     except Exception as e: fail(f"cleanup.{n}", e)
-json.dump(R, open("check_platform.json", "w"), indent=1)
+json.dump(R, open("check_platform.log", "w"), indent=1)
 print("DONE platform")
