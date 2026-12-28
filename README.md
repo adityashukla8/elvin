@@ -1,6 +1,8 @@
 # Elvin
 
-**A personal agent for each member of a family. Say what you need, and Elvin builds a private app for it on a computer of its own. Send it a link, file, QR code or message, and Elvin opens it on a throwaway computer instead of yours.**
+**Elvin handles it on the Fly.** A personal agent for each family member. Ask for an app, and Elvin builds it. Send a suspicious link or file, and Elvin checks it. Each job runs on its own computer, never yours.
+
+Code written by AI and files sent by strangers have the same problem: neither should run on your own device. Elvin gives each one its own Sprite.
 
 Built for [Fly.io Hack-mas 2026](https://fly.io/hackmas/) on Sprites 2, by one person, for one family.
 

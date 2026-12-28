@@ -1,12 +1,29 @@
-{% extends "base.html" %}{% block title %}Elvin makes Apps on the Fly{% endblock %}{% block bodyclass %}landing{% endblock %}
-{% block navlinks %}<a href="#apps">Sample apps</a><a href="#how">How it works</a><a href="#can">What it can do</a><a href="#safety">Safety</a>{% endblock %}
-{% block cta %}<a href="/try" class="btn primary small">Make an app</a>{% endblock %}
+{% extends "base.html" %}{% block title %}Elvin handles it on the Fly{% endblock %}{% block bodyclass %}landing{% endblock %}
+{% block navlinks %}<a href="#can">What it can do</a><a href="#how">How it works</a><a href="#apps">Sample apps</a><a href="#safety">Safety</a>{% endblock %}
+{% block cta %}<a href="/try" class="btn primary small">Ask Elvin</a>{% endblock %}
 {% block body_outer %}<main id="main">
 <section class="hero"><div class="wrap hero-in"><div class="hero-copy">
-<h1>Elvin makes Apps on the <span class="flyw"><span class="fly">Fly</span><svg viewBox="0 0 120 12" preserveAspectRatio="none" aria-hidden="true"><defs><linearGradient id="brow"><stop offset="0" stop-color="var(--fly-ink)"/><stop offset=".55" stop-color="var(--fly-mid)"/><stop offset="1" stop-color="var(--fly-teal)"/></linearGradient></defs><path d="M1 9.500C30 3.500 76 1 119 5.500 78 4.500 34 6.500 2.500 11.500 0 11.800-.5 9.900 1 9.500Z" fill="url(#brow)"/></svg></span></h1>
-<p class="lede">A personal agent for each family member.<br>Say what you need. Elvin builds a private app for it, on a computer of its own.</p>
-<div class="acts"><form action="/try" method="get" class="mini"><label class="vh" for="need">What your home needs</label><input id="need" name="q" type="text" autocomplete="off" placeholder="Show me which medicines I took today"><button class="btn primary" type="submit">Make an app</button></form><a href="#apps" class="btn quiet">Open a sample app</a></div></div></div>
+<h1>Elvin handles it on the <span class="flyw"><span class="fly">Fly</span><svg viewBox="0 0 120 12" preserveAspectRatio="none" aria-hidden="true"><defs><linearGradient id="brow"><stop offset="0" stop-color="var(--fly-ink)"/><stop offset=".55" stop-color="var(--fly-mid)"/><stop offset="1" stop-color="var(--fly-teal)"/></linearGradient></defs><path d="M1 9.500C30 3.500 76 1 119 5.500 78 4.500 34 6.500 2.500 11.500 0 11.800-.5 9.900 1 9.500Z" fill="url(#brow)"/></svg></span></h1>
+<p class="lede">A personal agent for each family member.<br>Ask for an app, and Elvin builds it. Send a suspicious link or file, and Elvin checks it.<br class="wide"> Each job runs on its own computer, never yours.</p>
+<div class="acts"><form action="/try" method="get" class="mini"><label class="vh" for="need">Your message to Elvin</label><input id="need" name="q" type="text" autocomplete="off" placeholder="Track my medicines, or check this link"><button class="btn primary" type="submit">Ask Elvin</button></form><a href="#apps" class="btn quiet">Open a sample app</a></div></div></div>
 {% include "_scene.html" %}</section>
+
+{% include "_can.html" %}
+
+<section class="night" id="how"><div class="wrap">
+<div class="head"><h2>One sentence in, one working app out</h2><p>You do not write code, publish anything or open an account.</p></div>
+<ol class="life">
+<li><h3>You say it</h3><p>Type or speak, in your own words. Elvin decides what the app must hold and show.</p></li>
+<li><h3>Elvin writes and tests it</h3><p>It adds test entries, repairs what fails, then clears them. You only see an app that passed.</p></li>
+<li><h3>It gets its own computer</h3><p>Each app lives on a Sprite, a small Linux computer from Fly.io. Its internet is switched off, or limited to the few sites the app needs.</p></li>
+<li><h3>You keep shaping it</h3><p>Ask for a change and try it on a copy. Keep it, drop it, or undo it later.</p></li></ol></div></section>
+
+<section class="words"><div class="wrap">
+<figure><blockquote cite="https://fly.io/blog/kurt-scott-money-sprites/">I want a world where my friends and family can make computers do exactly what they want, without waiting for me to build everything for them.</blockquote>
+<figcaption>Kurt Mackey, founder of Fly.io, in <a href="https://fly.io/blog/kurt-scott-money-sprites/" rel="noopener">Turn And Face The Strange</a></figcaption></figure>
+<figure class="second"><blockquote cite="https://fly.io/blog/code-and-let-live/">Applications that solve real problems for people will be owned by the people they solve problems for.</blockquote>
+<figcaption>Kurt Mackey again, in <a href="https://fly.io/blog/code-and-let-live/" rel="noopener">Code And Let Live</a></figcaption></figure>
+</div></section>
 
 <section class="band" id="apps"><div class="wrap">
 <div class="head"><h2>No app store has these</h2><p>They are too small and too personal for a company to make. You and your friends can make them by asking.</p></div>
@@ -19,23 +36,6 @@
 <article class="made"><img src="/static/apps/watch.webp?v={{ asset_v }}" width="390" height="600" alt="A calm app. An explainer video called How Bees Make Honey, with captions and seven scenes." loading="lazy"><div><span class="who mum">Mum</span><h3>“Turn whatever I paste into a short explainer video”</h3><a href="/try?q=Turn%20whatever%20I%20paste%20into%20a%20short%20explainer%20video" class="btn">Ask for one like this</a></div></article>
 </div>
 <p class="note">Elvin built the globe, volcano, timeline and video apps for our family. They are private, so you see a picture. The other two are samples made with the same kit, with invented entries, and anyone can open them. So is <a href="/a/sample-spending/">the spending app</a>.</p></div></section>
-
-<section class="words"><div class="wrap">
-<figure><blockquote cite="https://fly.io/blog/kurt-scott-money-sprites/">I want a world where my friends and family can make computers do exactly what they want, without waiting for me to build everything for them.</blockquote>
-<figcaption>Kurt Mackey, founder of Fly.io, in <a href="https://fly.io/blog/kurt-scott-money-sprites/" rel="noopener">Turn And Face The Strange</a></figcaption></figure>
-<figure class="second"><blockquote cite="https://fly.io/blog/code-and-let-live/">Applications that solve real problems for people will be owned by the people they solve problems for.</blockquote>
-<figcaption>Kurt Mackey again, in <a href="https://fly.io/blog/code-and-let-live/" rel="noopener">Code And Let Live</a></figcaption></figure>
-</div></section>
-
-<section class="night" id="how"><div class="wrap">
-<div class="head"><h2>One sentence in, one working app out</h2><p>You do not write code, publish anything or open an account.</p></div>
-<ol class="life">
-<li><h3>You say it</h3><p>Type or speak, in your own words. Elvin decides what the app must hold and show.</p></li>
-<li><h3>Elvin writes and tests it</h3><p>It adds test entries, repairs what fails, then clears them. You only see an app that passed.</p></li>
-<li><h3>It gets its own computer</h3><p>Each app lives on a Sprite, a small Linux computer from Fly.io. Its internet is switched off, or limited to the few sites the app needs.</p></li>
-<li><h3>You keep shaping it</h3><p>Ask for a change and try it on a copy. Keep it, drop it, or undo it later.</p></li></ol></div></section>
-
-{% include "_can.html" %}
 
 <section class="band tint" id="safety"><div class="wrap">
 <div class="head"><h2>Why every app has its own computer</h2><p>AI wrote the code, so we do not trust it. These limits are set by the host, where the app cannot change them.</p></div>
@@ -56,5 +56,5 @@
 <p>You do not need an account.</p></div></section>
 </main>
 <footer class="foot"><div class="wrap foot-in"><div><a href="/" class="brand">{% with size=36 %}{% include "_face.html" %}{% endwith %}<span>Elvin</span></a><p>Built by a son for his family, on Fly.io Sprites, for Hack-mas 2026.</p></div>
-<ul><li><a href="/try">Make an app</a></li><li><a href="/auth/login">Family sign-in</a></li></ul>
+<ul><li><a href="/try">Ask Elvin</a></li><li><a href="/auth/login">Family sign-in</a></li></ul>
 <p class="fine">Not connected with any company named in the examples. Quotes are from public posts and do not mean their author or Fly.io endorses Elvin.</p></div></footer>{% endblock %}
