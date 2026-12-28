@@ -137,6 +137,33 @@ def guest_allow(request, what):
     return True, ""
 
 
+def my_jobs(request):
+    """Job ids this browser started, kept in a signed cookie. Used for guests, who have no account."""
+    ids, _, sig = request.cookies.get("elf_mine", "").rpartition(":")
+    return ids.split(".") if ids and hmac.compare_digest(sign(ids), sig) else []
+
+
+def remember_job(request, resp, jid):
+    ids = ".".join(([jid] + my_jobs(request))[:20])
+    resp.set_cookie("elf_mine", f"{ids}:{sign(ids)}", max_age=7 * 86400, httponly=True, samesite="lax", secure=PUBLIC_URL.startswith("https"))
+    return resp
+
+
+def may_see(request, job):
+    """Family jobs: that member or the admin. Guest jobs: the browser that started them, or the admin."""
+    member, guest = who(request)
+    if MEMBERS.get(member, {}).get("admin"):
+        return True
+    if job["owner"] == "guest":
+        return job["id"] in my_jobs(request)
+    return not guest and job["owner"] == member
+
+
+def local_only(request):
+    """Scheduled jobs are called from inside the Sprite. The public proxy always adds x-forwarded-for."""
+    return "x-forwarded-for" not in request.headers and request.client and request.client.host == "127.0.0.1"
+
+
 def render(name, request, **ctx):
     member, guest = who(request)
     ctx.update(member=member, guest=guest, me=MEMBERS.get(member, {"name": "Guest", "lang": "en"}), request=request, public_url=PUBLIC_URL)
@@ -149,7 +176,9 @@ def home(request: Request):
     member, guest = who(request)
     with db() as c:
         apps = [dict(r) for r in c.execute("SELECT * FROM apps WHERE owner=? ORDER BY created DESC", (member,))] if not guest else []
-        checks = [dict(r) for r in c.execute("SELECT id, kind, owner, status, request, result, created FROM jobs WHERE owner=? AND kind='check' ORDER BY created DESC LIMIT 8", (member,))]
+        checks = [dict(r) for r in c.execute("SELECT id, kind, owner, status, request, result, created FROM jobs WHERE owner=? AND kind='check' ORDER BY created DESC LIMIT ?", (member, 500 if guest else 8))]
+    if guest:
+        checks = [ch for ch in checks if may_see(request, ch)][:8]
     for ch in checks:
         ch["result"] = json.loads(ch["result"]) if ch.get("result") else None
         ch["request"] = json.loads(ch["request"]) if ch.get("request") else {}
@@ -266,7 +295,7 @@ async def check(request: Request, text: str = Form(""), upload: UploadFile = Fil
     with db() as c:
         c.execute("INSERT INTO jobs(id,kind,owner,status,step,request,created) VALUES(?,?,?,?,?,?,?)", (jid, "check", member, "running", "starting a fresh computer", json.dumps(req), now()))
     threading.Thread(target=run_check, args=(jid, member, req), daemon=True).start()
-    return RedirectResponse(f"/check/{jid}", status_code=303)
+    return remember_job(request, RedirectResponse(f"/check/{jid}", status_code=303), jid)
 
 
 def run_check(jid, member, req):
@@ -379,20 +408,23 @@ def alert_son(member, kind, result, jid):
 @app.get("/check/{jid}", response_class=HTMLResponse)
 def check_page(request: Request, jid: str):
     j = job_get(jid)
-    if not j:
-        return render("message.html", request, title="Not found", text="That check does not exist.")
+    if not j or not may_see(request, j):
+        return render("message.html", request, title="Not available", text="That check does not exist, or it belongs to someone else. Family members need to sign in first.")
     j["request"] = json.loads(j["request"]) if j.get("request") else {}
     return render("check.html", request, job=j)
 
 
 @app.get("/jobs/{jid}.json")
-def job_json(jid: str):
+def job_json(request: Request, jid: str):
     j = job_get(jid)
-    return JSONResponse(j or {"status": "missing"})
+    return JSONResponse(j) if j and may_see(request, j) else JSONResponse({"status": "missing"}, status_code=404)
 
 
 @app.get("/shot/{jid}")
-def shot(jid: str):
+def shot(request: Request, jid: str):
+    j = job_get(jid)
+    if not j or not may_see(request, j):
+        return PlainTextResponse("no picture", status_code=404)
     p = os.path.join(DATA, "shots", re.sub(r"[^a-z0-9]", "", jid) + ".jpg")
     return FileResponse(p, media_type="image/jpeg") if os.path.exists(p) else PlainTextResponse("no picture", status_code=404)
 
@@ -517,7 +549,7 @@ async def make(request: Request, text: str = Form("")):
     with db() as c:
         c.execute("INSERT INTO jobs(id,kind,owner,status,step,request,created) VALUES(?,?,?,?,?,?,?)", (jid, "make", member, "running", "understanding the request", json.dumps({"text": text.strip()[:2000]}), now()))
     threading.Thread(target=run_make, args=(jid, member, text.strip()), daemon=True).start()
-    return RedirectResponse(f"/make/{jid}", status_code=303)
+    return remember_job(request, RedirectResponse(f"/make/{jid}", status_code=303), jid)
 
 
 def run_make(jid, owner, text):
@@ -587,8 +619,8 @@ def run_make(jid, owner, text):
 @app.get("/make/{jid}", response_class=HTMLResponse)
 def make_page(request: Request, jid: str):
     j = job_get(jid)
-    if not j:
-        return render("message.html", request, title="Not found", text="That job does not exist.")
+    if not j or not may_see(request, j):
+        return render("message.html", request, title="Not available", text="That job does not exist, or it belongs to someone else.")
     j["request"] = json.loads(j["request"]) if j.get("request") else {}
     return render("make.html", request, job=j)
 
@@ -737,10 +769,11 @@ def change_page(request: Request, slug: str, cid: str):
 
 
 @app.get("/changes/{cid}.json")
-def change_json(cid: str):
+def change_json(request: Request, cid: str):
     with db() as c:
         ch = c.execute("SELECT * FROM changes WHERE id=?", (cid,)).fetchone()
-    return JSONResponse(dict(ch) if ch else {"status": "missing"})
+    ok = ch and get_app(ch["slug"], who(request)[0])
+    return JSONResponse(dict(ch)) if ok else JSONResponse({"status": "missing"}, status_code=404)
 
 
 @app.api_route("/pv/{cid}/{path:path}", methods=["GET", "POST"])
@@ -881,7 +914,9 @@ def board(request: Request):
 
 # ------------------------------------------------------------------ scheduled jobs (called by Sprite automations)
 @app.post("/jobs/mail")
-def job_mail():
+def job_mail(request: Request):
+    if not local_only(request):
+        return JSONResponse({"error": "not available"}, status_code=403)
     done = []
     family = {m["email"]: k for k, m in MEMBERS.items() if m["email"]}
     for msg in svc.mail_list(20):
@@ -925,7 +960,9 @@ def job_mail():
 
 
 @app.post("/jobs/nightly")
-def job_nightly():
+def job_nightly(request: Request):
+    if not local_only(request):
+        return JSONResponse({"error": "not available"}, status_code=403)
     out = {"checkpointed": [], "deleted": [], "errors": []}
     stamp = datetime.now(TZ).strftime("night-%Y%m%d")
     with db() as c:
