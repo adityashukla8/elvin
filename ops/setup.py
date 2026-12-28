@@ -27,7 +27,7 @@ def read(rel):
     return raw if rel.endswith((".woff2", ".webp", ".js", ".css", ".json")) else raw.decode()
 
 
-KIT = ["kit.py", "serve.py", "openpage.py", "elf.js"] + ["lib/" + n for n in sorted(os.listdir(os.path.join(ROOT, "kit/lib")))]
+KIT = ["kit.py", "serve.py", "openpage.py", "elf.js", "testdata.json"] + ["lib/" + n for n in sorted(os.listdir(os.path.join(ROOT, "kit/lib")))]
 
 
 def ensure(name, labels, limit):
@@ -174,7 +174,8 @@ P""", timeout_ms=20000)["stdout"])
 
 def services():
     ensure("hm-builder", ["hm-builder"], E.get("BUILDER_SPEND_LIMIT", "0.75"))
-    S.write_file("hm-builder", "/home/sprite/builder/server.py", read("builder/server.py"))
+    for f in ("server.py", "formats.py"):
+        S.write_file("hm-builder", "/home/sprite/builder/" + f, read("builder/" + f))
     own("hm-builder", "/home/sprite/builder")
     S.put_service("hm-builder", "build", 8090, shell="python3 /home/sprite/builder/server.py", env={"MODEL_NAME": E.get("MODEL_NAME", "claude-sonnet-5-6"), "PORT": "8090"}, description="Elf builder: the only Sprite that may call the model")
     S.restart_service("hm-builder", "build")

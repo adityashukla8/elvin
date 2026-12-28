@@ -1,4 +1,4 @@
-import importlib.util, json, os, sys, tempfile, unittest
+import importlib.util, json, os, re, sys, tempfile, unittest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "kit"))
 os.environ.setdefault("APP_DIR", tempfile.mkdtemp())
@@ -12,6 +12,8 @@ def load(name, path):
     return mod
 
 
+sys.path.insert(0, os.path.join(ROOT, "builder"))
+import formats
 builder = load("builder_server", "builder/server.py")
 gallery = load("gallery_app", "tests/fixtures/gallery/app.py").app
 gallery.page_path = os.path.join(ROOT, "tests/fixtures/gallery/page.html")
@@ -20,7 +22,7 @@ gallery.page_path = os.path.join(ROOT, "tests/fixtures/gallery/page.html")
 class Reach(unittest.TestCase):
     def test_only_known_or_named_sites(self):
         got = openpage.allowed_hosts(["en.wikipedia.org", "evil.example.com", "hm-records.sprite.internal", "10.0.0.1", "api.sprites.dev"])
-        self.assertEqual(got, ["en.wikipedia.org", "upload.wikimedia.org"])
+        self.assertEqual(got, ["en.wikipedia.org", "upload.wikimedia.org", "thumb.wikimedia.org"])
         self.assertEqual(openpage.allowed_hosts(["myschool.edu"], "show notices from www.myschool.edu please"), ["myschool.edu"])
         self.assertEqual(openpage.allowed_hosts(["school.edu"], "show notices from myschool.edu"), [])
         self.assertEqual(openpage.allowed_hosts(["notwikipedia.org"]), [])
@@ -35,7 +37,7 @@ class Reach(unittest.TestCase):
 class Page(unittest.TestCase):
     def test_page_is_sandboxed_and_marked(self):
         code, _, body = gallery.handle_open("GET", "/", b"")
-        self.assertTrue(openpage.MARK in body[:200] and body.index(b"elf.js") < body.index(b"d3.min.js"))
+        self.assertTrue(openpage.MARK in body[:200] and body.index(b"elf.js") < body.index(b"lib/elf.css"))
         rule = openpage.csp("https://h/x/t/")
         self.assertNotIn("allow-same-origin", rule)
         self.assertNotIn("allow-top-navigation", rule)
@@ -79,6 +81,97 @@ class Answers(unittest.TestCase):
         for bad in ("sorry", "<<<edit page.html\n@@find\no\n@@replace\nx\n@@done\n>>>end", "<<<file checks.json\n{\n>>>end"):
             with self.assertRaises(builder.BadEdit):
                 builder.read_files(bad, f)
+
+
+class Formats(unittest.TestCase):
+    TOOLS = json.load(open(os.path.join(ROOT, "kit/testdata.json")))
+    copy = staticmethod(lambda d: json.loads(json.dumps(d)))
+
+    def test_drawings_match_the_library(self):
+        src = open(os.path.join(ROOT, "kit/lib/illo.js")).read()
+        table = src[src.index("var D={"):src.index("var skins=")]
+        names = set(re.findall(r"^   (\w+):\[", table, re.M)) | set(re.findall(r"D\.(\w+)=", src))
+        self.assertEqual(set(formats.DRAWINGS), names)
+        self.assertIn(" ".join(formats.DRAWINGS), open(os.path.join(ROOT, "kit/OPEN.md")).read())
+
+    def test_every_tool_has_a_passing_sample(self):
+        self.assertEqual(set(self.TOOLS), set(formats.TOOLS))
+        for name, d in self.TOOLS.items():
+            out = formats.fit(name, self.copy(d))
+            for part in ("parts", "scenes"):
+                if part in d:
+                    self.assertEqual(len(out[part]), len(d[part]))
+
+    def test_any_shape(self):
+        shape = {"title": "text: short", "list": [{"n": "number", "level": "one of: easy | hard", "draw": "@drawing"}, "2 to 4"], "ok": "yes/no", "film": "@scenes"}
+        good = {"title": " A ", "list": [{"n": "3", "level": "hard", "draw": "unicorn"}, {"n": "x", "level": "easy", "draw": "sun"}], "ok": True, "film": self.TOOLS["@scenes"], "extra": 1}
+        out = formats.fit(shape, good)
+        self.assertEqual((out["title"], out["list"], "extra" in out), ("A", [{"n": 3, "level": "hard", "draw": "star"}], False))
+        for bad in ({}, {**good, "film": "no"}, {**good, "list": "no"}):
+            with self.assertRaises(ValueError):
+                formats.fit(shape, bad)
+        for wrong in ("a story", "@film", {}, {"a": 3}):
+            with self.assertRaises(ValueError):
+                formats.leaves(wrong)
+
+    def test_code_and_retry(self):
+        good = '{"title": "Hop", "game": {"how": "Jump", "controls": "tap", "shape": "tall", "code": "CODE1"}}\n<<<CODE1\nfunction game(A){ return {draw(){ A.text("a\\n\\"b\\"",1,1); }}; }\n>>>end'
+        answers, asked = ["no", good], []
+        out = formats.make(lambda *a: (asked.append(a), answers.pop(0))[1], "a frog", {"title": "text", "game": "@play"})
+        self.assertEqual((out["title"], out["game"]["controls"], len(asked)), ("Hop", "tap", 2))
+        self.assertIn("function game", out["game"]["code"])
+        self.assertTrue("A.sky(" in asked[0][0] and "balloon" in asked[0][0] and "lathe" not in asked[0][0])  # only the guides the shape needs
+
+    def test_the_ai_is_told_who_it_writes_for(self):
+        asked = []
+        say = lambda *a: (asked.append(a), '{"a": "x"}')[1]
+        formats.make(say, "rain", {"a": "text"}, "A seven year old")
+        formats.make(say, "rain", {"a": "text"})
+        self.assertTrue(asked[0][1].startswith("READER: A seven year old"))
+        self.assertNotIn("READER:", asked[1][1])
+
+    def test_platform_knows_no_subject(self):
+        for f in ("builder/server.py", "builder/formats.py", "hub/app.py", "kit/kit.py"):
+            src = open(os.path.join(ROOT, f)).read().lower()
+            for word in ("timeline", "lesson", "explainer"):
+                self.assertNotIn(word, src, f)
+
+    def test_test_mode_answers_any_shape(self):
+        import kit
+        old, kit.TESTING = kit.TESTING, True
+        try:
+            shape = {"title": "text", "list": [{"kind": "one of: a | b", "n": "number"}, "3"], "m": "@model"}
+            got = json.loads(gallery.handle_open("POST", "/api/ai", json.dumps({"prompt": "x", "shape": shape}).encode())[2])["data"]
+            self.assertEqual((got["title"], got["list"][1], len(formats.fit(shape, got)["m"]["parts"]) > 5), ("Sample 1", {"kind": "a", "n": 2}, True))
+            self.assertEqual(gallery.handle_open("POST", "/api/speak", b"{}")[1], "audio/wav")
+            self.assertEqual(json.loads(gallery.handle_open("POST", "/api/wiki", b'{"titles":["Sample 1"]}')[2])["Sample 1"]["title"], "Sample 1")
+        finally:
+            kit.TESTING = old
+
+
+class Audience(unittest.TestCase):
+    def test_look_is_settled_in_code(self):
+        look = lambda **k: openpage.settle_look(k)
+        self.assertEqual((look()["style"], look()["audience"]["age"], look()["text"]), ("atlas", "adult", "normal"))
+        self.assertEqual(look(audience={"age": "little"}, style="purple")["style"], "storybook")
+        self.assertEqual(look(audience={"age": "child"}, style="atlas")["style"], "atlas")  # a look the member asked for stays
+        self.assertEqual(look(audience="dad", text="huge")["text"], "normal")
+
+    def test_reader_line(self):
+        self.assertEqual(openpage.reader({"audience": {"who": "Dad, reads history", "age": "adult", "tone": "calm"}}), "Dad, reads history. Adult. Tone: calm")
+        self.assertEqual(openpage.reader({}), "")
+
+    def test_page_gets_the_plan_style(self):
+        spec = {"style": "atlas", "text": "large"}
+        for tag in ("<html>", '<html lang="en" data-style="storybook" data-text=normal>', "<HTML data-style='x'>"):
+            out = openpage.dress("<!doctype html>" + tag + "<head></head>", spec)
+            self.assertEqual((out.count("data-style"), out.count('data-style="atlas"'), out.count('data-text="large"'), out.count("data-text")), (1, 1, 1, 1), out)
+        self.assertIn('lang="en"', openpage.dress('<html lang="en">', spec))
+
+    def test_every_style_exists(self):
+        css, doc = (open(os.path.join(ROOT, "kit", f)).read() for f in ("lib/elf.css", "OPEN.md"))
+        for style in openpage.STYLES:
+            self.assertIn(style, css), self.assertIn(style, doc), self.assertIn(f'"{style}"', builder.SPEC_SYSTEM)
 
 
 if __name__ == "__main__":

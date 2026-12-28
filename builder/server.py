@@ -2,12 +2,13 @@
 """Elf builder. The only Sprite allowed to call the model. It holds no family data.
 
 Internal HTTP service "build" on port 8090, reached by the hub through a service grant.
-POST /spec        {request, owner, existing, current?}          -> plan, with engine "records" or "open"
+POST /spec        {request, owner, profile?, existing, current?}        -> plan, with engine "records" or "open"
 POST /code        {spec, kit_doc, previous?, change?}           -> {app_py, checks, about}          records apps
 POST /repair      {spec, kit_doc, files, errors}                -> the same
 POST /page        {spec, kit_doc, previous?, change?}           -> {app_py, page_html, checks}      open apps
 POST /page-repair {spec, kit_doc, files, errors, image?}        -> the same
-POST /assist      {title, prompt, json?, image?}                -> {text} or {data}                 AI inside an app
+POST /assist      {title, prompt, reader?, json?, image?}             -> {text} or {data}                 AI inside an app
+POST /assist      {title, prompt, shape}                      -> {data}                         an answer in a shape the app chose, see formats.py
 POST /narrate   {facts}                                  -> {text}
 POST /fields    {transcript, fields:[{name,label,type}]} -> {values}
 POST /offer     {text}                                   -> {pay, years_paying, get, years_total, promised_rate}
@@ -18,6 +19,9 @@ import json, os, re, subprocess, sys, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.request import Request, urlopen
 from urllib.error import HTTPError
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import formats
 
 MODEL = os.environ.get("MODEL_NAME", "claude-sonnet-5-6")
 
@@ -153,8 +157,13 @@ Reply with JSON only.
 {"title": str (2-5 words), "slug": str (lowercase, a-z0-9-, max 24 chars), "description": str (one plain sentence, under 70 characters),
  "engine": "records" | "open",
  "plan": str (what the member sees and can do, screen by screen, 60-200 words. For "open" name the main interaction, the look, and where any real data comes from),
+ "audience": {"who": str (the people who will use the app, with rough age and what they care about, under 25 words), "age": "little" (under 6)|"child" (6 to 12)|"teen"|"adult"|"older"|"mixed", "tone": str (3 to 6 words)},
+ "style": "storybook" | "atlas" | "studio",
+ "text": "normal" | "large",
+ "design": str (the look for these people and this subject, 30-70 words: colour, type, how dense, what kind of pictures, one visual idea from the subject, and what to leave out),
  "tables": [{"name": str, "fields": [{"name": str, "type": "text"|"number"|"money"|"date"|"bool"|"choice"|"note", "label": str, "choices": [str]?}]}] (may be empty),
  "web": [str] (host names the app must read, from the list below or a site the member wrote in the request, [] if none),
+ "voice": bool (true if the app reads anything aloud),
  "ai": bool (true only if a feature needs language understanding, writing or looking at a photo while the app is in use),
  "remind": bool (true only if the app should email the member at set times),
  "needs_docs": bool (true only if the app must read the member's own documents folder. Such an app gets no internet, so web must be []),
@@ -164,7 +173,21 @@ Reply with JSON only.
  "main_number": str (records only: the figure the member opens the app to see),
  "summary_fields": [str] (0-4 short labels of totals)}
 
-engine "records" is a ready-made design for keeping rows: a list with due dates and ticks, one form, totals, simple bars. Choose it only when that is the whole request. Choose "open" for everything else, and whenever unsure. An open app writes its own page and can use canvas, 3D, sound, maps, camera photos, drag and drop, animation, timers, live data, AI and storage.
+Who it is for decides how it looks and speaks. First work out who will use it. That is often the member, but a parent asking for something for a baby is asking for the baby, and a child asking is a child. Use the member's own profile when it is given, then the wording of the request, then what is usual. The word Son or Mum alone tells you nothing about age or taste, so never assume a son is small or a mother likes flowers. When nothing tells you, plan for an adult.
+- "storybook" is painted skies, ink-line drawings, big round controls and play. For small children, and for adults only when the thing itself is playful, such as a party game.
+- "atlas" is an editorial page like a good magazine or museum: thin rules, photographs, quiet colour, a serif. For adults and teens reading, looking, exploring, learning.
+- "studio" is crisp, compact and plain. For adults and teens getting something done: work, money, planning, tools, figures.
+- The subject does not decide it. History for a grown man is atlas and history for a seven year old is storybook. A small child gets few words, large targets, sound and pictures in place of reading. An adult gets depth, sources and density, and no cartoon faces, mascots or baby talk. A teen gets neither baby things nor an office look. "text" is large for older people, for anyone whose profile asks, and for little children.
+- A look the member asks for, in the request or the profile, always wins.
+
+engine "records" is a ready-made design for keeping rows: a list with due dates and ticks, one form, totals, simple bars. It looks plain and grown up. Choose it only when that is the whole request and an adult or teen will use it. Choose "open" for everything else, and whenever unsure. An open app writes its own page and can use canvas, 3D, sound, maps, camera photos, drag and drop, animation, timers, live data, AI and storage.
+
+The toolkit, to combine in any way or leave aside. None of it is an app, and the plan is yours to invent for this request:
+- three styles with moods, drawings, painted scenes and photographs. 3D with solids, models whose parts can be pressed, a globe, rooms and places to walk through. Maps, charts, physics, canvas, sound.
+- narrated animated scenes with captions that can be saved as a video. A long painted land to scroll through with things placed along it. A 2D engine that safely runs interactive pieces written while the app is in use.
+- AI that returns text, or structured content in any shape the app defines, including new 3D models, animated scenes and playable pieces. So an app can make new things from whatever the member types. Prefer that to a fixed set written in advance when the request is open ended.
+- a natural voice reading aloud, photos, reminders, storage, live data and Wikipedia look-ups with pictures.
+Keep what the member makes, so it is there next time.
 
 Public sources that need no key: api.open-meteo.com (weather), geocoding-api.open-meteo.com (place names to coordinates), air-quality-api.open-meteo.com, en.wikipedia.org (articles, summaries with pictures, other languages by subdomain), commons.wikimedia.org (pictures), query.wikidata.org (facts by SPARQL: museums, artworks with pictures, people, places), restcountries.com, api.frankfurter.dev (exchange rates), date.nager.at (public holidays, not India), openlibrary.org (books, covers), www.themealdb.com (recipes), world.openfoodfacts.org (food by barcode), nominatim.openstreetmap.org (address search), tile.openstreetmap.org (map pictures), router.project-osrm.org (driving routes), musicbrainz.org, itunes.apple.com (songs, podcasts, 30 second previews), openaccess-api.clevelandart.org (artworks with pictures), images-api.nasa.gov, api.dictionaryapi.dev (English words), earthquake.usgs.gov, opentdb.com (quiz questions), api.tvmaze.com, api.mfapi.in (Indian mutual fund prices), feeds.bbci.co.uk (news), api.coingecko.com (crypto prices).
 Not possible: signing in to other services, payments, sending messages to other people, controlling devices, running while closed (except reminders), sharing one app between several members. Plan the best version without that part and say so in "cannot"."""
@@ -181,13 +204,17 @@ checks must include: GET / expecting the title; one POST to /t/<table name>/add 
 OPEN_SYSTEM = """You are a senior product designer and front-end engineer. You build one complete small app for a family, from a plan, following the documentation you are given. It must feel made for this one request: the real thing working on the first screen, not a mock-up, a landing page or a list of features.
 
 Function
-- Build everything in the plan. The main interaction must truly work with touch, mouse and keyboard. A 3D or game app needs on-screen controls on a phone as well as keys on a computer, and says in a few words how to move.
+- Build everything in the plan. Use the toolkit where it does the job, and write your own where the request needs something else.
+- Nothing about the subject is fixed in advance unless the request is about one subject. When the member can name any topic, get the content while the app runs, with Elf.ask or live data, and never ship a few canned answers. The main interaction must truly work with touch, mouse and keyboard. A 3D or game app needs on-screen controls on a phone as well as keys on a computer, and says in a few words how to move.
 - Real content. Use live data from the allowed sites where the plan names them, or content you are sure of. Never invent facts, prices, people or entries, and never show made-up rows as if the member had entered them. An app that keeps the member's things starts empty with a clear first step.
 - Handle waiting, nothing found, a site that does not answer, and mistakes, each with a plain sentence and a way forward.
 - Escape anything that came from the member, a site or AI before it goes into HTML. Prefer textContent.
 - Keep it fast on a phone: cap devicePixelRatio at 2, stop animation when the page is hidden, dispose of 3D objects when a scene is left.
 
 Design
+- Design for the people in the plan's "audience", as its "design" describes. They should feel it was made for someone like them. The same request from a grown man and from a small child gives two different apps: other layout, density, words, pictures and controls, not only other colours.
+- Put the plan's style and text size on the page: <html data-style="atlas" data-text="large">. lib/elf.css and every tool then follow it. storybook has ink lines, painted skies and drawings. atlas has thin rules, photographs and quiet colour, and there a drawing is at most a small mark beside words. studio is crisp and compact. Then make it this app's own by setting tokens and layout.
+- For little children: one thing on the screen at a time, targets of 72px or more, pictures and voice in place of text, nothing that can go wrong, no menus. For children: short sentences, quick reward. For adults: real depth, sources, search, precise controls, normal sentences, no cartoon scenes, mascots or cheering. For older people: large text, few choices, strong contrast, words on every button.
 - Choose one visual idea that comes from the subject and carry it through colour, type, shapes and motion. A quiz for children, a gallery and a budget must not look alike.
 - Fill the screen with the thing itself. Strong size contrast, few words, generous space, real hierarchy, controls at least 44px, text at least 16px, contrast 4.5:1, visible keyboard focus.
 - Works at 390px wide and at 1280px wide, using the extra room on a computer instead of stretching a phone layout. No sideways scrolling. Use 100dvh, not 100vh.
@@ -216,7 +243,7 @@ new lines
 >>>end
 Use <<<file name for a file that changes in most places. Leave out files that stay the same."""
 
-ASSIST_SYSTEM = """You are the AI feature inside a small private app that a family made for itself. The app sends you one instruction, sometimes with a photo. Do what it asks and return only the result, ready to show in the app: no preamble, no mention of being an AI model, plain text without markdown unless it asks for something else. Suit a family that may include children. If a question is about health, money or law, give general information and say who to ask. If a photo or text does not show what is asked, say so in one sentence."""
+ASSIST_SYSTEM = """You are the AI feature inside a small private app that a family made for itself. The app sends you one instruction, sometimes with a photo. Do what it asks and return only the result, ready to show in the app: no preamble, no mention of being an AI model, plain text without markdown unless it asks for something else. Write for the reader described, and if none is, for any adult in words that are safe for a child. If a question is about health, money or law, give general information and say who to ask. If a photo or text does not show what is asked, say so in one sentence."""
 
 NARRATE_SYSTEM = """You put a safety verdict into two short spoken sentences for a family member who is not technical.
 Use only the facts given. Do not add facts. Do not soften a danger. Say the single most important reason first. No lists, no headings, no emoji. Plain words."""
@@ -294,14 +321,17 @@ class H(BaseHTTPRequestHandler):
         try:
             if self.path == "/spec":
                 existing = "\n".join(f"- {e}" for e in body.get("existing", [])) or "- none"
-                prompt = f"Member: {body.get('owner','family member')}\nRequest: {body['request']}\nApps this family already has:\n{existing}"
+                who = f"Member: {body.get('owner','family member')}\nWhat they told us about themselves: {body.get('profile') or 'nothing yet'}\n"
+                prompt = who + f"Request: {body['request']}\nApps this family already has:\n{existing}"
                 if body.get("current"):
-                    prompt = f"CURRENT APP PLAN:\n{json.dumps(body['current'])}\n\nThe member wants this change: {body['request']}\n\nReturn the full plan for the app after the change. Keep title, slug, tables and engine unless the change needs otherwise. A records app becomes open when the change needs anything the ready-made design cannot show."
+                    prompt = who + f"CURRENT APP PLAN:\n{json.dumps(body['current'])}\n\nThe member wants this change: {body['request']}\n\nReturn the full plan for the app after the change. Keep title, slug, tables, engine, audience, style, text and design unless the change needs otherwise. A records app becomes open when the change needs anything the ready-made design cannot show."
                 out = ask(SPEC_SYSTEM, prompt, 8000, json_only=True, effort="low")
             elif self.path in ("/code", "/repair", "/page", "/page-repair"):
                 return self._slowly(lambda: self._write(body))
+            elif self.path == "/assist" and body.get("shape"):
+                return self._slowly(lambda: {"data": formats.make(ask, f"App: {body.get('title', '')}\n{body['prompt']}", body["shape"], body.get("reader") or "")})
             elif self.path == "/assist":
-                text = ask(ASSIST_SYSTEM, f"App: {body.get('title','')}\nInstruction:\n{body['prompt']}" + ("\nReply with one JSON object only." if body.get("json") else ""), 6000, json_only=bool(body.get("json")), effort="low", image=body.get("image"))
+                text = ask(ASSIST_SYSTEM, f"App: {body.get('title','')}\nReader: {body.get('reader') or 'not described'}\nInstruction:\n{body['prompt']}" + ("\nReply with one JSON object only." if body.get("json") else ""), 6000, json_only=bool(body.get("json")), effort="low", image=body.get("image"))
                 out = {"data": text} if body.get("json") else {"text": text.strip()}
             elif self.path == "/narrate":
                 out = {"text": ask(NARRATE_SYSTEM, "FACTS:\n" + json.dumps(body["facts"]), 2000, effort="low").strip()}

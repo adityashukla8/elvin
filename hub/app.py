@@ -5,7 +5,7 @@ Hey Elf, make me an app   -> a sealed Sprite per app, built by the builder, chec
 """
 import base64, hashlib, hmac, json, os, re, secrets, sqlite3, subprocess, threading, time, uuid
 from datetime import datetime, timedelta, timezone
-from urllib.parse import quote, urlencode
+from urllib.parse import parse_qs, quote, urlencode
 
 from fastapi import FastAPI, Request, Response, UploadFile, File, Form
 from fastapi.concurrency import run_in_threadpool
@@ -69,6 +69,7 @@ with db() as c:
     CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY, time TEXT, kind TEXT, owner TEXT, detail TEXT, seconds REAL);
     CREATE TABLE IF NOT EXISTS guests(key TEXT, day TEXT, checks INTEGER DEFAULT 0, apps INTEGER DEFAULT 0, PRIMARY KEY(key, day));
     CREATE TABLE IF NOT EXISTS ai_use(slug TEXT, day TEXT, n INTEGER DEFAULT 0, PRIMARY KEY(slug, day));
+    CREATE TABLE IF NOT EXISTS profiles(member TEXT PRIMARY KEY, age TEXT, about TEXT, style TEXT, text TEXT, updated TEXT);
     CREATE TABLE IF NOT EXISTS reminders(id INTEGER PRIMARY KEY, slug TEXT, member TEXT, text TEXT, at TEXT, every TEXT, last TEXT);
     CREATE TABLE IF NOT EXISTS mail(message_id TEXT PRIMARY KEY, seen TEXT, job TEXT);
     """)
@@ -189,6 +190,41 @@ def landing(request: Request):
     return render("landing.html", request)
 
 
+AGE_WORDS = {"": "Rather not say", "little": "Under 6", "child": "6 to 12", "teen": "13 to 19", "adult": "20 to 59", "older": "60 or over"}
+STYLE_WORDS = {"": "Let Elf choose for each app", "storybook": "Illustrated and playful", "atlas": "Like a magazine, with photographs", "studio": "Plain and compact"}
+
+
+def profile(member):
+    with db() as c:
+        r = c.execute("SELECT age, about, style, text FROM profiles WHERE member=?", (member,)).fetchone()
+    return dict(r) if r else {}
+
+
+def profile_text(member):
+    """What a member wrote about themselves, for the planner. Empty for guests and for a member who wrote nothing."""
+    p = profile(member) if member in MEMBERS else {}
+    return " ".join(x for x in (p.get("age") and f"Age: {AGE_WORDS[p['age']]}.", p.get("about") and f"In their words: {p['about']}", p.get("style") and f"Look they like for apps they use themselves: {p['style']}.", p.get("text") == "large" and "They want large text.") if x)
+
+
+@app.get("/me", response_class=HTMLResponse)
+def about_me(request: Request):
+    member, guest = who(request)
+    if guest:
+        return RedirectResponse("/auth/login", status_code=303)
+    return render("me.html", request, p=profile(member), ages=AGE_WORDS, styles=STYLE_WORDS, saved="saved" in request.query_params)
+
+
+@app.post("/me")
+def save_me(request: Request, age: str = Form(""), about: str = Form(""), style: str = Form(""), text: str = Form("")):
+    member, guest = who(request)
+    if guest:
+        return RedirectResponse("/auth/login", status_code=303)
+    with db() as c:
+        c.execute("INSERT OR REPLACE INTO profiles(member,age,about,style,text,updated) VALUES(?,?,?,?,?,?)",
+                  (member, age if age in AGE_WORDS else "", re.sub(r"\s+", " ", about).strip()[:600], style if style in STYLE_WORDS else "", "large" if text == "large" else "", now()))
+    return RedirectResponse("/me?saved=1", status_code=303)
+
+
 def try_page(request, job=None):
     """The workspace: conversation on the left, result on the right."""
     member, guest = who(request)
@@ -200,7 +236,7 @@ def try_page(request, job=None):
         req, res = json.loads(r["request"] or "{}"), json.loads(r["result"] or "{}")
         recent.append({"id": r["id"], "kind": r["kind"], "title": (req.get("file") or req.get("text") or "")[:70], "status": r["status"],
                        "level": (res.get("verdict") or {}).get("level")})
-    return render("try.html", request, apps=apps, recent=recent, start=job["id"] if job else "")
+    return render("try.html", request, apps=apps, recent=recent, start=job["id"] if job else "", known=bool(profile_text(member)))
 
 
 @app.get("/try", response_class=HTMLResponse)
@@ -650,7 +686,11 @@ def settle_plan(spec, owner, request_text, had_docs=False):
         spec["engine"] = "open"
     spec["remind"] = bool(spec.get("remind") and member and MEMBERS[owner]["email"])
     spec["ai"] = bool(spec.get("ai"))
-    if spec["ai"] or spec["remind"]:
+    spec["voice"] = bool(spec.get("voice"))
+    openpage.settle_look(spec)
+    if spec["audience"]["age"] in ("little", "child"):
+        spec["engine"] = "open"  # the ready-made design is for adults
+    if spec["ai"] or spec["remind"] or spec["voice"]:
         spec["engine"] = "open"
     return spec
 
@@ -707,6 +747,8 @@ def build(spec, target, version, owner, tid, step, previous=None, change=None):
             if spec["web"]:
                 set_reach(tester, spec["web"])
         while True:
+            if files.get("page_html"):
+                files["page_html"] = openpage.dress(files["page_html"], spec)
             err, image = static_scan(files), None
             if err:
                 errs = [err]
@@ -750,7 +792,7 @@ def run_make(jid, owner, text, gkey=None):
     try:
         with db() as c:
             existing = [f"{r['title']}: {r['description']}" for r in c.execute("SELECT title, description FROM apps WHERE owner=?", (owner,))]
-        st, spec = svc.builder("/spec", {"request": text, "owner": MEMBERS.get(owner, {}).get("name", "a guest"), "existing": existing})
+        st, spec = svc.builder("/spec", {"request": text, "owner": MEMBERS.get(owner, {}).get("name", "a guest"), "profile": profile_text(owner), "existing": existing})
         if st != 200:
             raise RuntimeError(spec.get("error") if st == 422 else "the builder could not understand the request: " + json.dumps(spec)[:200])
         settle_plan(spec, owner, text)
@@ -869,24 +911,80 @@ def open_frame(request, kind, ref, member, title, back):
     return r
 
 
-def app_ai(a, body):
-    """The AI inside an app. The app never holds a key: the hub asks, and counts."""
+AI_JOBS = {}   # a shaped answer can take a minute or two, so the page asks again until it is ready
+
+
+def spend(slug, n, most):
+    """Counts one use against today's limit. False when it is used up."""
+    day = datetime.now(TZ).strftime("%Y-%m-%d")
+    with db() as c:
+        c.execute("INSERT OR IGNORE INTO ai_use(slug,day) VALUES(?,?)", (slug, day))
+        return bool(c.execute("UPDATE ai_use SET n=n+? WHERE slug=? AND day=? AND n+?<=?", (n, slug, day, n, most)).rowcount)
+
+
+def app_speak(a, body):
+    """Reads text aloud for an app. A recording is kept, so the same words are only ever made once."""
     d = json.loads(body or b"{}")
-    prompt = str(d.get("prompt") or "").strip()[:12000]
+    text, voice = re.sub(r"\s+", " ", str(d.get("text") or "")).strip()[:1800], svc.VOICES.get(str(d.get("lang") or "en")[:2].lower())
+    if not text or not voice:
+        return 404, b'{"error":"There is no voice for that."}', "application/json"
+    p = os.path.join(DATA, "audio", hashlib.sha256(f"{voice}|{text}".encode()).hexdigest()[:24] + ".mp3")
+    if not os.path.exists(p):
+        if not spend("voice:" + a["slug"], len(text), 12000 if a["owner"] == "guest" else 60000):
+            return 429, b'{"error":"This app has used its reading aloud for today."}', "application/json"
+        b = svc.speak(text, voice)
+        if not b:
+            return 503, b'{"error":"The voice did not answer."}', "application/json"
+        open(p, "wb").write(b)
+    return 200, open(p, "rb").read(), "audio/mpeg"
+
+
+def app_make(a, d, prompt):
+    """Starts one answer in a shape the app chose."""
+    if len(json.dumps(d["shape"])) > 6000:
+        return 400, {"error": "The shape of the answer is too long."}
+    if sum(1 for j in AI_JOBS.values() if j["slug"] == a["slug"] and not j.get("out")) >= 2:
+        return 429, {"error": "Two things are already being made. Wait for one to finish."}
+    if not spend(a["slug"], 3 if re.search(r'"@(model|scenes|play)', json.dumps(d["shape"])) else 1, 15 if a["owner"] == "guest" else 80):
+        return 429, {"error": "This app has used its AI for today. It works again tomorrow."}
+    for k in [k for k, j in AI_JOBS.items() if j["at"] < time.time() - 1800]:
+        AI_JOBS.pop(k, None)
+    jid = uuid.uuid4().hex
+    AI_JOBS[jid] = job = {"slug": a["slug"], "at": time.time()}
+
+    def work():
+        try:
+            st, out = svc.builder("/assist", {"title": a["title"], "prompt": prompt, "shape": d["shape"], "reader": openpage.reader(json.loads(a.get("plan") or "{}"))}, timeout=600)
+            job["out"] = (200, {"data": out["data"]}) if st == 200 else (502, {"error": out.get("error") if st == 422 else "That could not be made this time. Try again, or say it another way."})
+        except Exception:
+            job["out"] = (502, {"error": "That could not be made this time. Try again."})
+    keep_awake(12)
+    threading.Thread(target=work, daemon=True).start()
+    return 200, {"job": jid}
+
+
+def app_ai(a, body, job=None):
+    """The AI inside an app. The app never holds a key: the hub asks, and counts."""
+    if job:
+        j = AI_JOBS.get(job)
+        if not j or j["slug"] != a["slug"]:
+            return 404, {"error": "That was interrupted. Ask for it again."}
+        return j.get("out") or (200, {"job": job})
+    d = json.loads(body or b"{}")
+    prompt = str(d.get("prompt") or "").strip()[:50000 if d.get("shape") else 12000]
     if not prompt:
         return 400, {"error": "Nothing was asked."}
+    if d.get("shape"):
+        return app_make(a, d, prompt)
     image = None
     if d.get("image"):
         m = re.fullmatch(r"data:image/jpeg;base64,([A-Za-z0-9+/=]{100,3000000})", d["image"])
         if not m:
             return 400, {"error": "That picture could not be read."}
         image = m.group(1)
-    day, most = datetime.now(TZ).strftime("%Y-%m-%d"), 15 if a["owner"] == "guest" else 80
-    with db() as c:
-        c.execute("INSERT OR IGNORE INTO ai_use(slug,day) VALUES(?,?)", (a["slug"], day))
-        if not c.execute("UPDATE ai_use SET n=n+1 WHERE slug=? AND day=? AND n<?", (a["slug"], day, most)).rowcount:
-            return 429, {"error": f"This app has used its {most} AI answers for today. It works again tomorrow."}
-    st, out = svc.builder("/assist", {"title": a["title"], "prompt": prompt, "json": bool(d.get("json")), "image": image}, timeout=120)
+    if not spend(a["slug"], 1, 15 if a["owner"] == "guest" else 80):
+        return 429, {"error": "This app has used its AI for today. It works again tomorrow."}
+    st, out = svc.builder("/assist", {"title": a["title"], "prompt": prompt, "json": bool(d.get("json")), "image": image, "reader": openpage.reader(json.loads(a.get("plan") or "{}"))}, timeout=120)
     return (200, out) if st == 200 else (502, {"error": "The AI did not answer. Try again in a minute."})
 
 
@@ -944,13 +1042,18 @@ def open_app_call(token, method, path, query, body, ctype):
     a, sprite, plan, live, member = who_
     if method == "POST" and a["owner"] == "sample":
         return 403, b'{"error":"This is a sample, so nothing is saved. Ask Elf to make one for you."}', "application/json"
+    if path == "api/speak" and method == "POST":
+        try:
+            return app_speak(a, body) if plan.get("voice") else (403, b'{"error":"This app was not made to read aloud. Ask Elf to add it."}', "application/json")
+        except (ValueError, TypeError, AttributeError):
+            return 400, b'{"error":"That did not work."}', "application/json"
     if path in ("api/ai", "api/remind"):
         if not plan.get(path[4:]):
             st, out = 403, {"error": "This app was not made with that. Ask Elf to add it."}
         else:
             try:
-                st, out = app_ai(a, body) if path == "api/ai" else app_remind(a, member, method, body, bool(live))
-            except (ValueError, TypeError):
+                st, out = app_ai(a, body, parse_qs(query).get("job", [None])[0] if method == "GET" else None) if path == "api/ai" else app_remind(a, member, method, body, bool(live))
+            except (ValueError, TypeError, AttributeError):
                 st, out = 400, {"error": "That did not work."}
         return st, json.dumps(out).encode(), "application/json"
     st, data, kind = svc.fetch(method, svc.app_url(sprite) + "/" + quote(path) + (("?" + query) if query else ""), body if method == "POST" else None, {"content-type": ctype}, timeout=60)
@@ -1064,7 +1167,7 @@ def run_change(cid, a, text):
         refresh_kit(preview)
         prev = read_version(sprite, a["current"])
         plan = {**prev["about"], "engine": "open" if prev["page_html"] else "records"}
-        st, spec = svc.builder("/spec", {"request": text, "owner": MEMBERS.get(owner, {}).get("name", "a guest"), "current": plan})
+        st, spec = svc.builder("/spec", {"request": text, "owner": MEMBERS.get(owner, {}).get("name", "a guest"), "profile": profile_text(owner), "current": plan})
         if st != 200:
             raise RuntimeError(spec.get("error") if st == 422 else "the builder could not understand the change")
         if prev["page_html"]:

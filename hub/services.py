@@ -91,6 +91,9 @@ def transcribe(audio, mime="audio/webm", language="en"):
         return None, "nothing heard"
 
 
+VOICES = {"en": "aura-2-thalia-en", "es": "aura-2-celeste-es", "fr": "aura-2-agathe-fr", "de": "aura-2-viktoria-de", "it": "aura-2-livia-it", "nl": "aura-2-rhea-nl", "ja": "aura-2-izanami-ja"}
+
+
 def speak(text, voice="aura-2-thalia-en"):
     gw = gateway("deepgram")
     if not gw:

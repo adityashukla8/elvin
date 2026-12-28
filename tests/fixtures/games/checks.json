@@ -1,0 +1,1 @@
+[{"do":"click","id":"think"},{"do":"see","text":"Sample 3"},{"do":"click","id":"idea-1"},{"do":"wait","ms":2500},{"do":"click","id":"back"},{"do":"see","text":"Sample 1"},{"do":"reload"},{"do":"see","text":"Sample 1"}]

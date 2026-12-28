@@ -241,6 +241,40 @@ def web_json(url):
     return json.loads(web_fetch(url)[0])
 
 
+def wiki(titles, lang="en"):
+    """Looks articles up by title: {title: {title, text, image} or None when there is no such article}."""
+    if not re.fullmatch(r"[a-z-]{2,12}", lang):
+        raise ValueError("That is not a language code.")
+    out = {t: {"title": t, "text": "Sample text", "image": None} for t in titles if TESTING and t.startswith("Sample")}
+    ask = [t for t in dict.fromkeys(titles) if t and t not in out and "|" not in t]
+    for i in range(0, len(ask), 20):
+        part = ask[i:i + 20]
+        q = web_json(f"https://{lang}.wikipedia.org/w/api.php?action=query&format=json&formatversion=2&redirects=1&prop=pageimages|extracts&exintro=1&explaintext=1&exlimit=20&exchars=700&piprop=thumbnail&pithumbsize=640&pilimit=50&titles=" + urllib.parse.quote("|".join(part), safe="")).get("query", {})
+        via = {r["from"]: r["to"] for r in q.get("normalized", []) + q.get("redirects", [])}
+        pages = {p["title"]: p for p in q.get("pages", [])}
+        for t in part:
+            n, hops = t, 0
+            while n in via and hops < 4:
+                n, hops = via[n], hops + 1
+            p = pages.get(n)
+            out[t] = {"title": p["title"], "text": p.get("extract", ""), "image": (p.get("thumbnail") or {}).get("source")} if p and not p.get("missing") else None
+    return out
+
+
+def _sample(shape, tools, n=1):
+    """A made-up answer in the shape the app asked for, used only while the app is being tested."""
+    if isinstance(shape, dict):
+        return {k: _sample(v, tools, n) for k, v in shape.items()}
+    if isinstance(shape, list):
+        return [_sample(shape[0], tools, i) for i in range(1, 7)]
+    name = shape.split(":")[0].split()[0].lower()
+    if name in tools:
+        return tools[name]
+    if name == "one":
+        return shape.split(":", 1)[-1].split("|")[0].strip()
+    return {"number": n, "yes/no": True, "@drawing": ["sun", "tree", "boat", "house", "cat", "rocket"][n % 6], "@sky": "morning", "@ground": "hills", "@colour": "sun"}.get(name, f"Sample {n}")
+
+
 LOOKS = {  # accent, deep accent, wash, sky top
     "pine": ("#0e6450", "#094a3b", "#e0f1eb", "#bfe3d6"), "sky": ("#1a5f8a", "#12466a", "#e1f0f8", "#b5dcf0"),
     "clay": ("#a8442a", "#83321d", "#fbeae3", "#f8cfbd"), "gold": ("#8a5a00", "#694400", "#fdf1d6", "#fbdc98"),
@@ -745,9 +779,15 @@ class App:
                 return json.loads(text)
             except ValueError:
                 return text
+        if what == "wiki" and method == "POST":
+            return wiki([str(t) for t in d.get("titles") or []][:60], str(d.get("lang") or "en"))
         if what == "docs":
             return {"text": self.docs.text(query["id"])} if query.get("id") else self.docs.list()
+        if what == "speak" and TESTING:  # a moment of silence
+            return 200, "audio/wav", b"RIFF" + (36 + 9600).to_bytes(4, "little") + b"WAVEfmt \x10\0\0\0\1\0\1\0\x40\x1f\0\0\x80\x3e\0\0\2\0\x10\0data" + (9600).to_bytes(4, "little") + bytes(9600)
         if what in ("ai", "remind") and TESTING:  # the hub answers these for a real app
+            if d.get("shape"):
+                return {"data": _sample(d["shape"], json.load(open(os.path.join(HERE, "testdata.json"), encoding="utf-8")))}
             if what == "remind":
                 return [] if method == "GET" else {"id": 1, "ok": True}
             return {"text": "This is a test answer.", "data": {}}

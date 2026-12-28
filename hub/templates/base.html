@@ -9,7 +9,7 @@
 <a class="skip" href="#main">Skip to content</a>
 {% block chrome %}<header class="bar"><div class="wrap bar-in"><a href="/" class="brand">{% with size=36 %}{% include "_face.html" %}{% endwith %}<span>Elf</span></a>
 <nav aria-label="Main">{% block navlinks %}{% endblock %}</nav>
-<div class="bar-end">{% if guest %}<a href="/auth/login" class="link">Family sign-in</a>{% else %}{% if me.admin %}<a href="/board" class="link">Board</a>{% endif %}<a href="/auth/logout" class="link">Sign out<span class="vh"> {{ me.name }}</span></a>{% endif %}{% block cta %}<a href="/try" class="btn primary small">Open Elf</a>{% endblock %}</div></div></header>{% endblock %}
+<div class="bar-end">{% if guest %}<a href="/auth/login" class="link">Family sign-in</a>{% else %}{% if me.admin %}<a href="/board" class="link wide">Board</a>{% endif %}<a href="/me" class="link">About you</a><a href="/auth/logout" class="link wide">Sign out<span class="vh"> {{ me.name }}</span></a>{% endif %}{% block cta %}<a href="/try" class="btn primary small">Open Elf</a>{% endblock %}</div></div></header>{% endblock %}
 {% block body_outer %}<main id="main" class="wrap narrow">{% block body %}{% endblock %}</main>{% endblock %}
 {% block scripts %}<script src="/static/app.js?v={{ asset_v }}"></script>{% endblock %}
 </body></html>

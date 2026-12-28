@@ -1,0 +1,1 @@
+[{"do":"see","text":"Choose any subject"},{"do":"fill","id":"topic","value":"India"},{"do":"click","id":"go"},{"do":"wait","ms":4000},{"do":"click","id":"place-1"},{"do":"wait","ms":900},{"do":"click","id":"place-next"},{"do":"click","id":"place-close"},{"do":"reload"},{"do":"click","text":"Sample 1"}]

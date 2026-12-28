@@ -84,7 +84,7 @@ def main():
                 page.on("dialog", lambda d: d.accept())
 
                 def said(m):
-                    if m.type == "error" and "ERR_INTERNET" not in m.text and "Failed to load resource" not in m.text:
+                    if m.type == "error" and "ERR_INTERNET" not in m.text and "Failed to load resource" not in m.text and "AudioContext encountered an error" not in m.text:  # this computer has no speakers
                         errs.append(f"browser error on {where}: {m.text[:300]}")
                 page.on("console", said)
 

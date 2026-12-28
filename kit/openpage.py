@@ -13,8 +13,8 @@ MARK = b"<!--elf-open-page-->"
 # A name stands for itself and its subdomains. The second value is the hosts its pictures and sounds come from.
 SOURCES = {
     "api.open-meteo.com": (), "geocoding-api.open-meteo.com": (), "air-quality-api.open-meteo.com": (),
-    "wikipedia.org": ("upload.wikimedia.org",), "commons.wikimedia.org": ("upload.wikimedia.org",),
-    "query.wikidata.org": ("commons.wikimedia.org", "upload.wikimedia.org"), "www.wikidata.org": (),
+    "wikipedia.org": ("upload.wikimedia.org", "thumb.wikimedia.org"), "commons.wikimedia.org": ("upload.wikimedia.org", "thumb.wikimedia.org"),
+    "query.wikidata.org": ("commons.wikimedia.org", "upload.wikimedia.org", "thumb.wikimedia.org"), "www.wikidata.org": (),
     "restcountries.com": ("flagcdn.com",), "api.frankfurter.dev": (), "date.nager.at": (),
     "openlibrary.org": ("covers.openlibrary.org",), "www.themealdb.com": (), "world.openfoodfacts.org": ("images.openfoodfacts.org",),
     "nominatim.openstreetmap.org": (), "tile.openstreetmap.org": (), "router.project-osrm.org": (),
@@ -78,3 +78,33 @@ def scan(html):
     if re.search(r"\bTODO\b|lorem ipsum", html):
         return "placeholder text found"
     return None
+
+
+STYLES, AGES = ("storybook", "atlas", "studio"), ("little", "child", "teen", "adult", "older", "mixed")
+
+
+def settle_look(spec):
+    """Who the app is for and how it looks, as values the kit knows. An unclear plan gets the adult look."""
+    a = spec.get("audience") if isinstance(spec.get("audience"), dict) else {}
+    age = a.get("age") if a.get("age") in AGES else "adult"
+    spec["audience"] = {"who": str(a.get("who") or "")[:240], "age": age, "tone": str(a.get("tone") or "")[:80]}
+    spec["style"] = spec.get("style") if spec.get("style") in STYLES else ("storybook" if age in ("little", "child") else "atlas")
+    spec["text"] = "large" if spec.get("text") == "large" else "normal"
+    spec["design"] = str(spec.get("design") or "")[:900]
+    return spec
+
+
+def reader(spec):
+    """One line that tells the AI inside an app who it is writing for."""
+    a = spec.get("audience") or {}
+    return ". ".join(x for x in (a.get("who"), {"little": "Under 6 years old", "child": "6 to 12 years old", "teen": "A teenager", "adult": "Adult", "older": "An older adult", "mixed": "Adults and children together"}.get(a.get("age")), a.get("tone") and "Tone: " + a["tone"]) if x)
+
+
+def dress(html, spec):
+    """The plan's style and text size on the page's html element, whatever the page says."""
+    want = {"data-style": spec.get("style") or "storybook", "data-text": spec.get("text") or "normal"}
+
+    def put(m):
+        rest = re.sub(r"""\s+data-(?:style|text)(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+))?""", "", m.group(1))
+        return "<html" + rest + "".join(f' {k}="{v}"' for k, v in want.items()) + ">"
+    return re.sub(r"<html\b([^>]*)>", put, html, count=1, flags=re.I)

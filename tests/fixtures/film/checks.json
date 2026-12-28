@@ -1,0 +1,1 @@
+[{"do":"fill","id":"text","value":"Why does it rain?"},{"do":"click","id":"make"},{"do":"see","text":"Sample 1"},{"do":"wait","ms":2500},{"do":"click","id":"film-play"},{"do":"reload"},{"do":"see","text":"Sample 1"}]
