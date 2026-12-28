@@ -43,18 +43,21 @@ p{margin:0;text-wrap:pretty}a{color:var(--color-accent)}code{font-family:var(--f
 .hero{position:relative;background:var(--sky);padding:clamp(128px,18vh,178px) 0 0;overflow:clip;text-align:center}
 h1{font-size:clamp(42px,5vw,72px)}.flyw{position:relative;display:inline-block;white-space:nowrap}.flyw svg{position:absolute;left:-2%;bottom:-.1em;width:106%;height:.17em;overflow:visible}.fly{font-family:var(--font-fly);font-style:italic;font-weight:500;font-size:1.04em;line-height:1;color:var(--fly-ink)}@supports (background-clip:text) or (-webkit-background-clip:text){.fly{background:var(--fly);-webkit-background-clip:text;background-clip:text;color:transparent;padding:0 .08em .16em .04em;margin:0 -.04em -.16em;display:inline-block}}@media(forced-colors:active){.fly{color:CanvasText;background:none}}.hero-copy{position:relative;z-index:1}.lede{font-size:20px;line-height:1.5;margin:24px 0 36px}.acts{display:flex;gap:14px;justify-content:center;align-items:center}.acts .mini{width:600px}.acts .quiet{min-height:66px;padding-inline:28px;box-shadow:var(--shadow)}
 .quiet{background:var(--color-paper);border-color:var(--color-paper)}.scene{display:block;overflow:visible;position:relative;left:50%;transform:translateX(-50%);width:max(1120px,min(100%,1560px));height:auto;margin-top:clamp(40px,6vh,64px)}#apps{padding-top:36px}
-@media(prefers-reduced-motion:no-preference){.wave{animation:wave 6s ease-in-out infinite;transform-origin:70px 216px}.eyes{animation:blink 5s linear infinite;transform-origin:100px 160px}
+@media(prefers-reduced-motion:no-preference){.wave{animation:wave 6s ease-in-out infinite;transform-origin:36px 268px}.eyes{animation:blink 5s linear infinite;transform-origin:120px 159px}
 @keyframes wave{0%,62%,100%{transform:rotate(0)}70%,86%{transform:rotate(9deg)}78%,94%{transform:rotate(-5deg)}}@keyframes blink{0%,95%,100%{transform:scaleY(1)}97.500%{transform:scaleY(.1)}}}
 
-@media(max-width:1119px){.left{transform:translate(110px,0)}.right{transform:translate(-90px,0)}.mid{transform:translate(10px,0)}.elf{transform:translate(-110px,0)}}
-@media(max-width:640px){.left{transform:translate(338px,26px)}.mid{transform:translate(118px,0)}.right{transform:translate(-90px,26px)}.elf{transform:translate(168px,232px) scale(.62)}}
+@media(max-width:1119px){.left{transform:translate(110px,0)}.right{transform:translate(-90px,0)}.mid{transform:translate(10px,0)}.elf{transform:translate(115px,151px) scale(.8)}}
+@media(max-width:640px){.left{transform:translate(338px,26px)}.mid{transform:translate(118px,0)}.right{transform:translate(-90px,26px)}.elf{transform:translate(103px,284px) scale(.62)}}
 
 /* depth and entrances follow the scroll. A browser without scroll timelines shows the finished page */
 @supports (animation-timeline:view()){@media(prefers-reduced-motion:no-preference){
-.puffs,.cards,.near,.stand{animation:part linear both;animation-timeline:scroll(root);animation-range:0 100vh}.puffs{--far:150px}.cards{--far:46px}.stand{--far:14px}.near{--far:-34px}
+.puffs,.cards,.near,.stand{animation:part linear both;animation-timeline:scroll(root);animation-range:0 100vh}.puffs{--far:150px}.cards{--far:46px}.stand{--far:-14px}.near{--far:-34px}
 @keyframes part{to{translate:0 var(--far)}}
 .landing .head,.landing .made,.landing .life li,.landing .words figure,.landing .cases,.landing .tablewrap,.landing .close-in{animation:rise cubic-bezier(.16,1,.3,1) both;animation-timeline:view();animation-range:entry 0% entry 55%}
 @keyframes rise{from{opacity:.25;translate:0 26px}}}}
+
+/* fine paper grain on each section, under its text */
+.landing main>section{position:relative;isolation:isolate}.landing main>section::after{content:"";position:absolute;inset:0;z-index:-1;pointer-events:none;background:url(grain.webp) 0 0/200px 200px;opacity:var(--grain,.17)}.landing .hero::after{z-index:0}.landing .hero{--grain:.2}.landing .night{--grain:.15}
 
 /* sections */
 .band{padding:96px 0}.tint{background:var(--color-tint)}h2{font-size:clamp(32px,3.9vw,50px)}h3{font-size:25px}
@@ -70,8 +73,8 @@ h1{font-size:clamp(42px,5vw,72px)}.flyw{position:relative;display:inline-block;w
 
 .split{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:32px 72px;align-items:center}.stay{margin:0}.ticks{list-style:none;padding:0;margin:28px 0 0;display:grid;gap:12px}
 .ticks li{padding-left:32px;position:relative}.ticks li::before{content:"";position:absolute;left:3px;top:5px;width:14px;height:8px;border:solid var(--color-moss);border-width:0 0 3px 3px;transform:rotate(-45deg)}
-.shelf{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:36px}.made{display:grid;gap:24px;align-content:start}.made img{width:100%;height:auto;aspect-ratio:390/600;object-fit:cover;object-position:top;border:2px solid var(--color-ink);border-radius:28px;box-shadow:var(--shadow)}.made div{display:grid;gap:14px;justify-items:start}.made h3{min-height:2.5em}.note{color:var(--color-soft);margin-top:36px}
-.who{font-weight:600;font-size:15px;border-radius:999px;padding:4px 16px;text-align:center}.mum{background:var(--color-apricot)}.dad{background:var(--color-mist)}.son{background:var(--color-clear-line)}
+.shelf{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:36px}.made{display:grid;gap:24px;align-content:start}.made img{width:100%;height:auto;aspect-ratio:390/600;object-fit:cover;object-position:top;border:2px solid var(--color-ink);border-radius:28px;box-shadow:var(--shadow)}.made div{display:grid;gap:14px;justify-items:start}.made h3{min-height:2.5em}.shelf{row-gap:64px}.note{color:var(--color-soft);margin-top:52px;max-width:72ch}
+.who{font-weight:600;font-size:15px;border-radius:999px;padding:4px 16px;text-align:center}.mum{background:var(--color-apricot)}.dad{background:var(--color-mist)}.son{background:var(--color-clear-line)}.kid{background:var(--color-gold)}
 
 .words{background:var(--sky-close);padding:104px 0}.words .wrap{display:grid;grid-template-columns:minmax(0,8fr) minmax(0,4fr);gap:40px 72px;align-items:end}.words figure{margin:0}.words blockquote{margin:0;font-family:var(--font-display);font-size:clamp(28px,3.700vw,46px);line-height:1.2;text-wrap:pretty}.words blockquote::before{content:"“"}.words blockquote::after{content:"”"}.words figcaption{margin-top:22px}.words a{color:var(--color-accent)}.words .second blockquote{font-size:24px;line-height:1.3}
 .night{background:var(--color-night);color:var(--color-paper);padding:104px 0}.night .head p,.night li p{color:var(--color-night-soft)}.night :focus-visible,.foot :focus-visible{outline-color:var(--color-gold)}
