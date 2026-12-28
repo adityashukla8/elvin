@@ -2,7 +2,7 @@
 <title>{% block title %}Elvin{% endblock %}</title>
 <meta name="description" content="Elvin is a family assistant. It opens suspicious links, files and offers on a throwaway computer, and builds the small private apps a home needs.">
 <meta property="og:title" content="Elvin"><meta property="og:description" content="Send it to Elvin before you open it.">
-<link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+<link rel="icon" href="/static/icon.svg?v={{ asset_v }}" type="image/svg+xml">
 <link rel="preload" href="/static/fonts/fraunces-latin.woff2" as="font" type="font/woff2" crossorigin><link rel="preload" href="/static/fonts/onest-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/static/app.css?v={{ asset_v }}">{% block head %}{% endblock %}
 </head><body class="{% block bodyclass %}inner{% endblock %}">
