@@ -482,6 +482,13 @@ def check_file(path):
     elif ext == ".pdf" or ftype.lower().startswith("pdf"):
         info = sh(f"pdfinfo {json.dumps(path)} 2>/dev/null", timeout=30)
         text = sh(f"pdftotext -layout -l 5 {json.dumps(path)} - 2>/dev/null", timeout=60)
+        if len(re.findall(r"\w{3,}", text)) < 8:  # a scan has no text of its own, so read the pictures of its pages
+            base = os.path.join(JOB, "_page")
+            sh(f"pdftoppm -r 130 -l 3 -gray -png {json.dumps(path)} {json.dumps(base)}", timeout=60)
+            for f in sorted(f for f in os.listdir(JOB) if f.startswith("_page"))[:3]:
+                text += "\n" + sh(f"tesseract {json.dumps(os.path.join(JOB, f))} - 2>/dev/null", timeout=60)
+            if len(re.findall(r"\w{3,}", text)) < 8:
+                level = "unknown"; reasons.append("no words in it could be read, so Elvin could not judge what it says")
         res["pages"] = (re.search(r"Pages:\s+(\d+)", info) or [None, None])[1]
         if re.search(r"JavaScript:\s+yes", info):
             level = "danger"; reasons.append("this PDF contains script, which a document never needs")
@@ -622,6 +629,8 @@ def check_email(raw=None, text=None, eml_path=None):
     if not reasons:
         reasons.append(NOTHING)
     res["text_read"] = plain[:6000]
+    if level == "clear":  # an account number on a bill is not worth a mention, a password is
+        res["asks_for"] = secret
     if not (eml_path or raw or res["from_addr"]):
         res["kind"] = "text"
     res["verdict"] = {"level": level, "reasons": reasons}

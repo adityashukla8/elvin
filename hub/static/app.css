@@ -1,6 +1,7 @@
 /* Hallmark · v2.0.0 · genre: playful · theme: custom · idea: "a shelf of glass domes in an morning sky, each holding one risky thing" · vibe: "inked, clear, kind, exact" · paper: white and mist tint · accent: pine with moss and gold · display: Brygada 1918 · body: Onest · hero: headline over open sky, scene right · posture: light/roman-serif/chromatic-pine */
 /* critique: one idea per section; signature is the shelf scene; risk is likeness to the fly.io reference the user asked for, kept apart by scene, faces and moss green */
 /* waive: 2a sky wash requested by the user (fly.io-like dusk); 80 drawn scene requested by the user's reference */
+@font-face{font-family:"Gelasio Fly";src:url(/static/fonts/gelasio-fly.woff2) format("woff2");font-style:italic;font-weight:500;font-display:swap}
 @font-face{font-family:"Brygada 1918";src:url(fonts/brygada-latin-ext.woff2) format("woff2");font-weight:400 700;font-display:swap;unicode-range:U+0100-02BA,U+1E00-1E9F,U+20A0-20C0,U+2C60-2C7F}
 @font-face{font-family:"Brygada 1918";src:url(fonts/brygada-latin.woff2) format("woff2");font-weight:400 700;font-display:swap;unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+2000-206F,U+20AC,U+2122}
 @font-face{font-family:"Onest";src:url(fonts/onest-latin-ext.woff2) format("woff2");font-weight:400 700;font-display:swap;unicode-range:U+0100-02BA,U+1E00-1E9F,U+20A0-20C0,U+2C60-2C7F}
@@ -10,7 +11,7 @@
   --color-ink:#14302b;--color-soft:#4c635d;--color-paper:#fff;--color-tint:#f3f8f6;--color-line:#d8e5e0;--color-mist:#c3e2ea;
   --color-accent:#0e6450;--color-accent-deep:#094a3b;--color-accent-wash:#e0f1eb;--color-night:#0c2a25;--color-night-line:#2c5249;--color-night-soft:#b7d2c9;
   --color-moss:#4f8f6b;--color-gold:#ffc24b;--color-skin:#f6c9a4;--color-coral:#f07a63;--color-apricot:#ffc9a3;--color-wood:#c98f63;--color-hair:#a8643a;
-  --fly:radial-gradient(circle at -15% -25%,#ba7bf0 0,#996bec 40%,#5046e4 95%);--color-glass:rgb(255 255 255/.42);--color-lens:rgb(255 255 255/.38);
+  --font-fly:"Gelasio Fly",ui-serif,Georgia,serif;--fly-ink:#5046e4;--fly-mid:#996bec;--fly-teal:#36b3a4;--fly:radial-gradient(circle at -15% -25%,#ba7bf0 0,#996bec 40%,#5046e4 95%);--color-glass:rgb(255 255 255/.42);--color-lens:rgb(255 255 255/.38);
   --sky:linear-gradient(180deg,#a9d8ea 0%,#c9e7ec 38%,#f6ead6 72%,#ffd9bd 100%);--sky-close:linear-gradient(180deg,#fff 0%,#d9eef0 55%,#ffe0c8 100%);
   --color-danger:#a3231b;--color-danger-bg:#fff0ed;--color-danger-line:#f4c4bb;--color-caution:#7c4a00;--color-caution-bg:#fff7e2;--color-caution-line:#f0d694;
   --color-clear:#1d6344;--color-clear-bg:#ebf8f0;--color-clear-line:#b4dfc6;--color-unknown:#43565c;--color-unknown-bg:#eff4f5;--color-unknown-line:#d2dee1;
@@ -40,7 +41,7 @@ p{margin:0;text-wrap:pretty}a{color:var(--color-accent)}code{font-family:var(--f
 
 /* hero */
 .hero{position:relative;background:var(--sky);padding:92px 0 110px;overflow:clip}.hero-in{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,6fr);align-items:center;gap:40px}
-h1{font-size:clamp(42px,5.4vw,70px)}.fly{color:#5046e4}@supports (background-clip:text) or (-webkit-background-clip:text){.fly{background:var(--fly);-webkit-background-clip:text;background-clip:text;color:transparent;padding:0 .06em .12em 0;margin-bottom:-.12em;display:inline-block}}@media(forced-colors:active){.fly{color:CanvasText}}.hero-copy{position:relative;z-index:1}.lede{font-size:20px;line-height:1.5;max-width:31em;margin:22px 0 30px}.acts{display:flex;gap:12px;flex-wrap:wrap}
+h1{font-size:clamp(42px,5.4vw,70px)}.flyw{position:relative;display:inline-block;white-space:nowrap}.flyw svg{position:absolute;left:-2%;bottom:-.1em;width:106%;height:.17em;overflow:visible}.fly{font-family:var(--font-fly);font-style:italic;font-weight:500;font-size:1.04em;line-height:1;color:var(--fly-ink)}@supports (background-clip:text) or (-webkit-background-clip:text){.fly{background:var(--fly);-webkit-background-clip:text;background-clip:text;color:transparent;padding:0 .08em .16em .04em;margin:0 -.04em -.16em;display:inline-block}}@media(forced-colors:active){.fly{color:CanvasText;background:none}}.hero-copy{position:relative;z-index:1}.lede{font-size:20px;line-height:1.5;max-width:31em;margin:22px 0 30px}.acts{display:flex;gap:12px;flex-wrap:wrap}
 .quiet{background:var(--color-paper);border-color:var(--color-paper)}.scene{width:100%;height:auto;display:block}#apps{padding-top:36px}.clouds{position:absolute;inset:auto 0 -1px;width:100%;height:110px;fill:var(--color-paper)}
 @media(prefers-reduced-motion:no-preference){.look{animation:look 7s ease-in-out infinite;transform-origin:352px 456px}.eyes{animation:eyes 7s ease-in-out infinite}
 @keyframes look{0%,55%,100%{transform:rotate(0)}70%,85%{transform:rotate(5deg)}}@keyframes eyes{0%,55%,100%{transform:translate(0)}70%,85%{transform:translate(-3px,3px)}}}

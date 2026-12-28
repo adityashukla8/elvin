@@ -122,6 +122,10 @@ def remember(namespace, doc_id, text, meta=None):
     return _pc(f"/namespaces/{namespace}/documents/upsert", {"documents": [doc]})
 
 
+def forget(namespace, ids):
+    return _pc(f"/namespaces/{namespace}/documents/delete", {"ids": list(ids)})
+
+
 def recall(namespaces, query, top_k=3):
     out = []
     for ns in namespaces:

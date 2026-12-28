@@ -595,7 +595,7 @@ def memory_store(jid, kind, result, member, words=""):
 
 def narrate(kind, result, member):
     v = result.get("verdict", {})
-    facts = {"verdict": v.get("level"), "reasons": v.get("reasons"), "kind": KIND_WORDS.get("text" if kind == "email" and not result.get("from_addr") else kind, "message"), "asks_for": result.get("asks_for"), "site": result.get("final_host") or result.get("host"),
+    facts = {"verdict": v.get("level"), "reasons": v.get("reasons"), "kind": KIND_WORDS.get("text" if kind == "email" and not result.get("from_addr") else result.get("kind") or kind, "message"), "asks_for": result.get("asks_for"), "site": result.get("final_host") or result.get("host"),
              "payment": result.get("payment"), "app": result.get("app"), "sender": result.get("from_addr"), "subject": result.get("subject"),
              "seen_before": result.get("memory"), "details": result.get("details")}
     st, d = svc.builder("/narrate", {"facts": facts}, timeout=60)
@@ -1531,6 +1531,11 @@ def delete_app(request: Request, slug: str, sure: str = Form("")):
     with db() as c:
         for t in ("apps", "changes", "reminders"):
             c.execute(f"DELETE FROM {t} WHERE slug=?", (slug,))
+    if a["owner"] in MEMBERS:
+        try:
+            svc.forget(a["owner"], ["app-" + slug])
+        except Exception as e:
+            event("memory_failed", member, {"slug": slug, "error": str(e)[:200]})
     event("delete", member, {"slug": slug})
     return render("message.html", request, title=f"{a['title']} is deleted", text="The app, its data and its computer are gone.")
 
