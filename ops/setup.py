@@ -200,6 +200,9 @@ def services():
 def hub():
     H = "hm-hub"
     ensure(H, ["hm-hub"], E.get("HUB_SPEND_LIMIT", "1.50"))
+    busy = S.exec(H, """python3 -c "import sqlite3;print(sqlite3.connect('/home/sprite/hub/data/hub.db').execute(\\"select (select count(*) from jobs where status='running')+(select count(*) from changes where status='building')\\").fetchone()[0])" 2>/dev/null""", timeout_ms=30000)["stdout"].strip()
+    if busy not in ("", "0") and "--force" not in sys.argv:
+        sys.exit(f"{busy} job(s) are running and a restart would interrupt them. Try again shortly, or add --force.")
     S.exec(H, "python3 -c 'import fastapi, uvicorn, jinja2, multipart' 2>/dev/null || python3 -m pip install --quiet --user fastapi uvicorn jinja2 python-multipart", timeout_ms=400000)
     files = {"app.py": "hub/app.py", "services.py": "hub/services.py", "router.py": "hub/router.py", "papers.py": "hub/papers.py", "spritesapi.py": "ops/spritesapi.py", "kit/KIT.md": "kit/KIT.md", "kit/OPEN.md": "kit/OPEN.md"}
     files.update({f"kit/{f}": f"kit/{f}" for f in KIT})
@@ -284,7 +287,7 @@ def automations():
 
 
 if __name__ == "__main__":
-    steps = sys.argv[1:] or ["all"]
+    steps = [a for a in sys.argv[1:] if a != "--force"] or ["all"]
     for st in steps:
         if st == "all":
             grants(); templates(); checkers(); services(); hub(); samples(); paper(); automations()

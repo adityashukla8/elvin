@@ -8,6 +8,7 @@ from datetime import datetime, timedelta, timezone
 from urllib.parse import parse_qs, quote, urlencode
 
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request, Response, UploadFile, File, Form
 from fastapi.concurrency import run_in_threadpool
@@ -49,7 +50,15 @@ CHECK_TEMPLATES = {"open": ("hm-x-template-check", None), "sealed": ("hm-x-templ
 APP_TEMPLATE = "hm-x-template-app-{owner}"
 LEVEL_WORDS = {"danger": "Do not trust this", "caution": "Be careful", "clear": "Nothing suspicious found", "unknown": "Could not check"}
 
-app = FastAPI()
+
+
+@asynccontextmanager
+async def lifespan(_):
+    threading.Thread(target=pick_up_jobs, daemon=True).start()
+    yield
+
+
+app = FastAPI(lifespan=lifespan)
 @app.middleware("http")
 async def same_site(request: Request, call_next):
     """Forms are only taken from this site's own pages. App frames under /x/ carry a pass instead and have no origin."""
@@ -477,6 +486,27 @@ async def ask(request: Request, text: str = Form(""), prev: str = Form(""), hist
         c.execute("INSERT INTO jobs(id,kind,owner,status,step,request,created) VALUES(?,?,?,?,?,?,?)", (jid, kind, member, "running", step, json.dumps(req), now()))
     threading.Thread(target=target, args=args, daemon=True).start()
     return remember_job(request, JSONResponse({"state": "job", "kind": kind, "job": jid, "reply": reply}), jid)
+
+
+def pick_up_jobs():
+    """A restart stops the work in hand. Each stopped job starts again once, under the same number, so a page that is waiting for it still gets an answer."""
+    with db() as c:
+        c.execute("UPDATE changes SET status='failed', error=? WHERE status='building'", ("I was restarted while making this change. Nothing in your app was touched. Please ask again.",))
+        jobs = [dict(r) for r in c.execute("SELECT * FROM jobs WHERE status='running'")]
+    for j in jobs:
+        jid, req, note = j["id"], json.loads(j["request"] or "{}"), os.path.join(DATA, "building", j["id"])
+        for left in ([open(note).read().strip()] if os.path.exists(note) else []) + [f"hm-x-check-app-{jid}", f"hm-x-check-{jid}"]:
+            with db() as c:
+                kept = c.execute("SELECT 1 FROM apps WHERE sprite=?", (left,)).fetchone()
+            if left and not kept:
+                _destroy(left)
+        if req.get("again"):
+            job_update(jid, status="failed", result={"error": "I was restarted twice while working on this. Please ask again."}, finished=now())
+            continue
+        with db() as c:
+            c.execute("UPDATE jobs SET step=?, request=? WHERE id=?", ("starting again after a restart", json.dumps({**req, "again": True}), jid))
+        target, args = (run_make, (jid, j["owner"], req["text"])) if j["kind"] == "make" else (run_check, (jid, j["owner"], req))
+        threading.Thread(target=target, args=args, daemon=True).start()
 
 
 def run_check(jid, member, req):
@@ -1225,7 +1255,7 @@ def build(spec, target, version, owner, tid, step, previous=None, change=None):
 def run_make(jid, owner, text, gkey=None):
     t0 = time.time()
     keep_awake(45)
-    sprite = None
+    sprite, note = None, os.path.join(DATA, "building", jid)
     try:
         with db() as c:
             existing = [f"{r['title']}: {r['description']}" for r in c.execute("SELECT title, description FROM apps WHERE owner=?", (owner,))]
@@ -1240,6 +1270,8 @@ def run_make(jid, owner, text, gkey=None):
         full = f"{owner}-{slug}" if owner in MEMBERS else f"guest-{slug}-{jid[:8]}"  # guests open apps by address, so it must not be guessable
         sprite = app_sprite_name(owner, slug) if owner in MEMBERS else f"hm-x-app-guest-{jid[:8]}-{slug}"[:60]
         job_update(jid, step=f"forking a sealed computer for '{spec.get('title')}'")
+        os.makedirs(os.path.join(DATA, "building"), exist_ok=True)
+        open(note, "w").write(sprite)  # so a restart can clear a half-made computer
         tmpl = template_for(owner, spec["needs_docs"])
         S.fork(tmpl, S.latest_checkpoint(tmpl) or "v1", sprite)
         start_app_service(sprite, owner, spec["needs_docs"], spec["web"])  # a computer that cannot be set up is found now, not after the writing
@@ -1269,6 +1301,9 @@ def run_make(jid, owner, text, gkey=None):
         event("make_failed", owner, {"error": str(e)[:300], "job": jid}, round(time.time() - t0, 1))
         if sprite:
             threading.Thread(target=lambda: _destroy(sprite), daemon=True).start()
+    finally:
+        if os.path.exists(note):
+            os.remove(note)
 
 
 @app.get("/make/{jid}", response_class=HTMLResponse)
