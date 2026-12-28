@@ -17,39 +17,39 @@ from urllib.request import Request, urlopen
 from urllib.error import HTTPError
 
 MODEL = os.environ.get("MODEL_NAME", "claude-sonnet-5-6")
-GATEWAY = None
 
 
-def gateway():
-    global GATEWAY
-    if GATEWAY:
-        return GATEWAY
-    try:
-        out = subprocess.run(["sprite-env", "connectors", "find", "claude"], capture_output=True, text=True, timeout=20).stdout
-        d = json.loads(out)
-        if d.get("match") == "connected":
-            GATEWAY = d["connector"]["gateway_base_url"]
-    except Exception:
-        pass
-    return GATEWAY
+def gateways():
+    """Connected model connectors, an API key first and linked billing second. Looked up each time, so a new one works at once."""
+    found = []
+    for name in ("anthropic", "claude"):
+        try:
+            d = json.loads(subprocess.run(["sprite-env", "connectors", "find", name], capture_output=True, text=True, timeout=20).stdout)
+            c = d.get("connector") or {}
+            if d.get("match") == "connected" and c.get("gateway_base_url") and c["gateway_base_url"] not in [u for _, u in found]:
+                found.append((c.get("provider"), c["gateway_base_url"]))
+        except Exception:
+            pass
+    return sorted(found, key=lambda x: x[0] != "anthropic")
 
 
 def ask(system, user, max_tokens=4000, json_only=False):
-    gw = gateway()
-    if not gw:
-        raise RuntimeError("model connector not reachable")
     body = {"model": MODEL, "max_tokens": max_tokens, "system": system, "messages": [{"role": "user", "content": user}]}
-    req = Request(gw + "/v1/messages", data=json.dumps(body).encode(), method="POST",
-                  headers={"content-type": "application/json", "anthropic-version": "2023-06-01"})
-    try:
-        with urlopen(req, timeout=180) as r:
-            d = json.loads(r.read())
-    except HTTPError as e:
-        raise RuntimeError("model error %s: %s" % (e.code, e.read().decode()[:300]))
-    text = "".join(b.get("text", "") for b in d.get("content", []) if b.get("type") == "text")
-    if json_only:
-        return parse_json(text)
-    return text
+    error = "model error: no connector is reachable"
+    for provider, gw in gateways():
+        req = Request(gw + "/v1/messages", data=json.dumps(body).encode(), method="POST",
+                      headers={"content-type": "application/json", "anthropic-version": "2023-06-01"})
+        try:
+            with urlopen(req, timeout=180) as r:
+                d = json.loads(r.read())
+        except HTTPError as e:
+            error = "model error %s from %s: %s" % (e.code, provider, e.read().decode()[:300])
+            if e.code in (401, 402, 403, 503) or "credit balance" in error:
+                continue  # this connector cannot pay or is not allowed, so try the next one
+            raise RuntimeError(error)
+        text = "".join(b.get("text", "") for b in d.get("content", []) if b.get("type") == "text")
+        return parse_json(text) if json_only else text
+    raise RuntimeError(error)
 
 
 def parse_json(text):
@@ -106,7 +106,7 @@ class H(BaseHTTPRequestHandler):
 
     def do_GET(self):
         if self.path.startswith("/health"):
-            return self._send(200, {"ok": True, "model": MODEL, "gateway": bool(gateway())})
+            return self._send(200, {"ok": True, "model": MODEL, "gateway": bool(gateways())})
         self._send(404, {"error": "not found"})
 
     def do_POST(self):
