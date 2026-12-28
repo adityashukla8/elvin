@@ -64,7 +64,10 @@ def parse_json(text):
 
 
 SPEC_SYSTEM = """You design tiny private web apps for one family member who is not technical. Reply with JSON only.
-Schema: {"title": str (3-5 words), "slug": str (lowercase, a-z0-9-, max 24 chars), "description": str (one plain sentence),
+Schema: {"title": str (3-5 words), "slug": str (lowercase, a-z0-9-, max 24 chars), "description": str (one plain sentence, under 70 characters),
+ "icon": "list"|"bill"|"pill"|"shield"|"phone"|"home"|"cart"|"heart"|"calendar"|"book"|"car"|"plant"|"money"|"food"|"people"|"star",
+ "look": "pine"|"sky"|"clay"|"gold"|"rose"|"slate" (the colour that suits the subject),
+ "main_number": str (the one figure the member opens the app to see),
  "needs_docs": bool (true only if the app must read the member's own documents folder),
  "tables": [{"name": str, "fields": [{"name": str, "type": "text"|"number"|"money"|"date"|"bool"|"choice", "label": str, "choices": [str]?}]}],
  "pages": [{"path": "/", "shows": str}], "summary_fields": [str] (2-4 short labels of totals the app should expose),
@@ -74,9 +77,10 @@ Keep it to one or two tables and one page. Prefer sensible defaults over questio
 CODE_SYSTEM = """You write the file app.py for a tiny private web app, using ONLY the Elf app kit described below and the Python standard library.
 Rules: no imports except `from kit import *` and standard library modules (datetime, json, re, math, collections, statistics).
 No network calls. No subprocess. No eval. Under 350 lines. No placeholder text like TODO or lorem.
-Everything the member sees must be plain language. Money is shown with the currency from ctx.currency.
+Everything the member sees must be plain language. The kit owns the design: never write CSS, HTML tags or inline styles yourself, compose the page from ctx helpers.
+Design for one person on a phone: open with the one figure they came for, then what needs doing next, then history or charts. Money is shown with the currency from ctx.currency.
 Reply with JSON only: {"app_py": str, "checks": [ {"method":"GET"|"POST", "path": str, "data": {str:str}?, "expect_text": str} ], "about": {"title": str, "description": str, "summary_fields": [str]}}
-checks must include: GET / expecting the title; one POST that adds a row through the kit form and then a GET / expecting that row's visible text.
+checks must include: GET / expecting the title; one POST that adds a row through the kit form and then a GET / expecting that row's name. Never expect a date or an amount in a check, the kit reformats them. Never put an entry in the app yourself, it must open empty.
 """
 
 NARRATE_SYSTEM = """You put a safety verdict into two short spoken sentences for a family member who is not technical.

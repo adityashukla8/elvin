@@ -13,6 +13,7 @@ from fastapi.staticfiles import StaticFiles
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
 import services as svc
+from router import route, classify_input
 from spritesapi import Sprites, ApiError
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -29,6 +30,7 @@ PUBLIC_URL = os.environ.get("HUB_PUBLIC_URL", "").rstrip("/")
 TZ = timezone(timedelta(hours=5, minutes=30)) if os.environ.get("HUB_TIMEZONE", "Asia/Kolkata") == "Asia/Kolkata" else timezone.utc
 GUEST_BUILDS_PER_DAY = int(os.environ.get("GUEST_BUILDS_PER_DAY", "20"))
 GUEST_CHECKS_PER_IP = int(os.environ.get("GUEST_CHECKS_PER_IP", "8"))
+MAX_UPLOAD = 20 * 1024 * 1024
 GUEST_APP_TTL_HOURS = int(os.environ.get("GUEST_APP_TTL_HOURS", "24"))
 MEMBERS = {
     "dad": {"email": os.environ.get("DAD_EMAIL", "").lower(), "name": "Dad", "lang": os.environ.get("DAD_LANGUAGE", "en"), "docs": True},
@@ -44,7 +46,8 @@ LEVEL_WORDS = {"danger": "Do not trust this", "caution": "Be careful", "clear": 
 app = FastAPI()
 app.mount("/static", StaticFiles(directory=os.path.join(HERE, "static")), name="static")
 env = Environment(loader=FileSystemLoader(os.path.join(HERE, "templates")), autoescape=select_autoescape(["html"]))
-env.globals.update(LEVEL_WORDS=LEVEL_WORDS, MEMBERS=MEMBERS, CURRENCY=CURRENCY)
+env.globals.update(LEVEL_WORDS=LEVEL_WORDS, MEMBERS=MEMBERS, CURRENCY=CURRENCY,
+                   asset_v=max(int(os.path.getmtime(os.path.join(HERE, "static", f))) for f in os.listdir(os.path.join(HERE, "static"))))
 
 
 # ------------------------------------------------------------------ storage
@@ -128,11 +131,13 @@ def guest_allow(request, what):
     with db() as c:
         c.execute("INSERT OR IGNORE INTO guests(key,day) VALUES(?,?)", (key, day))
         row = c.execute("SELECT checks, apps FROM guests WHERE key=? AND day=?", (key, day)).fetchone()
-        total_apps = c.execute("SELECT COUNT(*) FROM jobs WHERE kind='make' AND owner='guest' AND created LIKE ?", (day + "%",)).fetchone()[0]
+        total_apps = c.execute("SELECT COUNT(*) FROM jobs WHERE kind='make' AND owner='guest' AND status!='failed' AND created LIKE ?", (day + "%",)).fetchone()[0]
         if what == "check" and row["checks"] >= GUEST_CHECKS_PER_IP:
             return False, f"Guests can run {GUEST_CHECKS_PER_IP} checks a day. Come back tomorrow."
-        if what == "make" and (row["apps"] >= 1 or total_apps >= GUEST_BUILDS_PER_DAY):
-            return False, "The guest workshop is full for today. Watch the recording below, or come back tomorrow."
+        if what == "make" and row["apps"] >= 1:
+            return False, "Guests can make one app a day, and yours is already made. You can still check things."
+        if what == "make" and total_apps >= GUEST_BUILDS_PER_DAY:
+            return False, "The guest workshop is full for today. Please come back tomorrow."
         c.execute(f"UPDATE guests SET {what + 's' if what == 'check' else 'apps'}={what + 's' if what == 'check' else 'apps'}+1 WHERE key=? AND day=?", (key, day))
     return True, ""
 
@@ -172,17 +177,27 @@ def render(name, request, **ctx):
 
 # ------------------------------------------------------------------ pages
 @app.get("/", response_class=HTMLResponse)
-def home(request: Request):
+def landing(request: Request):
+    return render("landing.html", request)
+
+
+def try_page(request, job=None):
+    """The workspace: conversation on the left, result on the right."""
     member, guest = who(request)
     with db() as c:
-        apps = [dict(r) for r in c.execute("SELECT * FROM apps WHERE owner=? ORDER BY created DESC", (member,))] if not guest else []
-        checks = [dict(r) for r in c.execute("SELECT id, kind, owner, status, request, result, created FROM jobs WHERE owner=? AND kind='check' ORDER BY created DESC LIMIT ?", (member, 500 if guest else 8))]
-    if guest:
-        checks = [ch for ch in checks if may_see(request, ch)][:8]
-    for ch in checks:
-        ch["result"] = json.loads(ch["result"]) if ch.get("result") else None
-        ch["request"] = json.loads(ch["request"]) if ch.get("request") else {}
-    return render("home.html", request, apps=apps, checks=checks)
+        apps = [dict(r) for r in c.execute("SELECT slug, title, description FROM apps WHERE owner=? ORDER BY created DESC", (member,))] if not guest else []
+        rows = [dict(r) for r in c.execute("SELECT id, kind, owner, status, request, result, created FROM jobs WHERE owner=? ORDER BY created DESC LIMIT ?", (member, 500 if guest else 8))]
+    recent = []
+    for r in [x for x in rows if may_see(request, x)][:8]:
+        req, res = json.loads(r["request"] or "{}"), json.loads(r["result"] or "{}")
+        recent.append({"id": r["id"], "kind": r["kind"], "title": (req.get("file") or req.get("text") or "")[:70], "status": r["status"],
+                       "level": (res.get("verdict") or {}).get("level")})
+    return render("try.html", request, apps=apps, recent=recent, start=job["id"] if job else "")
+
+
+@app.get("/try", response_class=HTMLResponse)
+def try_it(request: Request):
+    return try_page(request)
 
 
 @app.get("/auth/login")
@@ -208,7 +223,7 @@ def callback(request: Request, code: str = "", state: str = "", error: str = "")
     member = next((k for k, m in MEMBERS.items() if m["email"] and m["email"] == email), None)
     if not member:
         return render("message.html", request, title="This email is not in the family", text="Only the three family members can sign in. Guests can still use the page without signing in.")
-    resp = RedirectResponse("/", status_code=302)
+    resp = RedirectResponse("/try", status_code=302)
     set_session(resp, member)
     resp.delete_cookie("elf_pkce")
     event("signin", member, {"email": email})
@@ -263,42 +278,44 @@ def speak(text: str, response: Response):
 
 
 # ------------------------------------------------------------------ checks
-def classify_input(text, upload_name):
-    if upload_name:
-        ext = os.path.splitext(upload_name.lower())[1]
-        if ext in (".jpg", ".jpeg", ".png", ".webp", ".gif", ".heic"):
-            return "qr"
-        if ext in (".eml", ".msg"):
-            return "email"
-        return "file"
-    t = (text or "").strip()
-    if re.fullmatch(r"(https?://)?[\w.-]+\.[a-z]{2,}(/\S*)?", t, re.I):
-        return "url"
-    if re.search(r"^from:|^subject:|dear (customer|user|sir|madam)", t, re.I | re.M) or len(t) > 200:
-        return "email"
-    return "text"
-
-
-@app.post("/check")
-async def check(request: Request, text: str = Form(""), upload: UploadFile = File(None)):
+@app.post("/ask")
+async def ask(request: Request, text: str = Form(""), prev: str = Form(""), upload: UploadFile = File(None)):
+    """One entry point for everything a person can say or send. Code decides what it is, see router.py."""
     member, guest = who(request)
-    if guest:
-        ok, msg = guest_allow(request, "check")
-        if not ok:
-            return render("message.html", request, title="Daily limit", text=msg)
     data = await upload.read() if upload and upload.filename else b""
-    name = re.sub(r"[^A-Za-z0-9._-]", "_", upload.filename)[:80] if data else None
-    if not data and not text.strip():
-        return RedirectResponse("/", status_code=303)
-    kind = classify_input(text, name)
+    if len(data) > MAX_UPLOAD:
+        return JSONResponse({"state": "reply", "reply": "That file is over 20 MB. Please send a smaller one."})
+    name = re.sub(r"[^A-Za-z0-9._-]", "_", upload.filename)[-80:] if data else None
+    r = route(text[:20000], name, prev[:4000])
+    if r["do"] == "ask":
+        return JSONResponse({"state": "reply", "reply": r["reply"], "keep": r.get("text") if r.get("keep") else ""})
+    if r["do"] == "offer":
+        out = offer_result(r["values"])
+        if not out:
+            return JSONResponse({"state": "reply", "reply": "Those numbers do not add up to an offer I can work out. Tell me what you pay, for how long, and what you get back."})
+        out["assumed"] = r["assumed"] + [f"A safe deposit pays {r['values']['safe_rate']:g}% a year."]
+        event("offer", member, {"rate": out["rate"], "safe": r["values"]["safe_rate"]})
+        return JSONResponse({"state": "offer", "reply": out["spoken"], "offer": out})
+    kind = "make" if r["do"] == "make" else "check"
+    if guest:
+        ok, msg = guest_allow(request, kind)
+        if not ok:
+            return JSONResponse({"state": "reply", "reply": msg})
     jid = uuid.uuid4().hex[:10]
-    if data:
-        open(os.path.join(DATA, "uploads", f"{jid}_{name}"), "wb").write(data)
-    req = {"kind": kind, "text": text.strip()[:20000], "file": name, "size": len(data)}
+    if kind == "make":
+        req, step = {"text": r["text"][:2000]}, "understanding the request"
+        target, args = run_make, (jid, member, r["text"][:2000], guest_key(request) if guest else None)
+        reply = "I will build that on its own sealed computer and test it before you see it."
+    else:
+        if data:
+            open(os.path.join(DATA, "uploads", f"{jid}_{name}"), "wb").write(data)
+        req, step = {"kind": r["kind"], "text": r["text"], "file": name, "size": len(data)}, "starting a fresh computer"
+        target, args = run_check, (jid, member, req)
+        reply = "I am opening it on a throwaway computer, not on yours."
     with db() as c:
-        c.execute("INSERT INTO jobs(id,kind,owner,status,step,request,created) VALUES(?,?,?,?,?,?,?)", (jid, "check", member, "running", "starting a fresh computer", json.dumps(req), now()))
-    threading.Thread(target=run_check, args=(jid, member, req), daemon=True).start()
-    return remember_job(request, RedirectResponse(f"/check/{jid}", status_code=303), jid)
+        c.execute("INSERT INTO jobs(id,kind,owner,status,step,request,created) VALUES(?,?,?,?,?,?,?)", (jid, kind, member, "running", step, json.dumps(req), now()))
+    threading.Thread(target=target, args=args, daemon=True).start()
+    return remember_job(request, JSONResponse({"state": "job", "kind": kind, "job": jid, "reply": reply}), jid)
 
 
 def run_check(jid, member, req):
@@ -366,8 +383,10 @@ def memory_text(kind, result):
 
 
 def memory_lookup(kind, result, member):
+    if member not in MEMBERS:  # a stranger must never learn what the family was sent
+        return []
     try:
-        hits = svc.recall([m for m in MEMBERS] + ["guest"], memory_text(kind, result), top_k=3)
+        hits = svc.recall(list(MEMBERS), memory_text(kind, result), top_k=3)
         hits = [h for h in hits if (h.get("score") or 0) > 0.55]
         return [{"owner": h.get("owner"), "when": h.get("when"), "level": h.get("level"), "text": (h.get("text") or "")[:160]} for h in hits]
     except Exception:
@@ -375,6 +394,8 @@ def memory_lookup(kind, result, member):
 
 
 def memory_store(jid, kind, result, member):
+    if member not in MEMBERS:
+        return
     try:
         svc.remember(member, jid, memory_text(kind, result), {"kind": kind, "owner": member, "level": result["verdict"]["level"], "when": now()[:10]})
     except Exception:
@@ -385,17 +406,21 @@ def narrate(kind, result, member):
     v = result.get("verdict", {})
     facts = {"verdict": v.get("level"), "reasons": v.get("reasons"), "kind": kind, "site": result.get("final_host") or result.get("host"),
              "payment": result.get("payment"), "app": result.get("app"), "sender": result.get("from_addr"), "subject": result.get("subject"),
-             "seen_before": result.get("memory")}
+             "seen_before": result.get("memory"), "details": result.get("details")}
     st, d = svc.builder("/narrate", {"facts": facts}, timeout=60)
     if st == 200 and d.get("text"):
         return d["text"]
     reasons = v.get("reasons") or []
     head = LEVEL_WORDS.get(v.get("level"), "")
     body = reasons[0] if reasons else ({"clear": "nothing on it asks for money, codes or passwords", "unknown": "try again in a minute"}.get(v.get("level"), ""))
+    said = {d["label"]: d["value"] for d in result.get("details") or []}
+    if said.get("Amount due"):
+        bill = f"it says {said['Amount due']} is due" + (f" by {said['Due date']}" if said.get("Due date") else "")
+        body = bill + (f". {body[0].upper() + body[1:]}" if body else "")
     if result.get("memory"):
         m = result["memory"][0]
         body += f". {MEMBERS.get(m.get('owner'), {}).get('name', 'Someone')} was sent something like this on {m.get('when')}"
-    return f"{head}. {body[0].upper() + body[1:] if body else ''}".strip()
+    return f"{head}. {body[0].upper() + body[1:]}.".replace("..", ".") if body else f"{head}."
 
 
 def alert_son(member, kind, result, jid):
@@ -413,14 +438,18 @@ def check_page(request: Request, jid: str):
     j = job_get(jid)
     if not j or not may_see(request, j):
         return render("message.html", request, title="Not available", text="That check does not exist, or it belongs to someone else. Family members need to sign in first.")
-    j["request"] = json.loads(j["request"]) if j.get("request") else {}
-    return render("check.html", request, job=j)
+    return try_page(request, j)
 
 
 @app.get("/jobs/{jid}.json")
 def job_json(request: Request, jid: str):
     j = job_get(jid)
-    return JSONResponse(j) if j and may_see(request, j) else JSONResponse({"status": "missing"}, status_code=404)
+    if not j or not may_see(request, j):
+        return JSONResponse({"status": "missing"}, status_code=404)
+    j["request"] = json.loads(j["request"]) if j.get("request") else {}
+    for m in (j["result"] or {}).get("memory") or []:
+        m["who"] = MEMBERS.get(m.get("owner"), {}).get("name", "a guest")
+    return JSONResponse(j)
 
 
 @app.get("/shot/{jid}")
@@ -446,33 +475,34 @@ def irr(cashflows):
     return (lo + hi) / 2
 
 
-@app.get("/offer", response_class=HTMLResponse)
-def offer_page(request: Request):
-    return render("offer.html", request, result=None, values={})
+def cash(n):
+    """Same grouping as the page: 12,00,000 for rupees, 1,200,000 for everything else."""
+    s = f"{n:.0f}"
+    if CURRENCY == "₹" and len(s) > 3:
+        s = re.sub(r"(?<=\d)(?=(\d\d)+$)", ",", s[:-3]) + "," + s[-3:]
+        return CURRENCY + s
+    return f"{CURRENCY}{n:,.0f}"
 
 
-@app.post("/offer", response_class=HTMLResponse)
-async def offer(request: Request, text: str = Form(""), pay: str = Form(""), years_paying: str = Form(""), get: str = Form(""), years_total: str = Form(""), safe_rate: str = Form("6")):
-    member, _ = who(request)
-    values = {"pay": pay, "years_paying": years_paying, "get": get, "years_total": years_total, "safe_rate": safe_rate, "text": text}
-    if text.strip() and not (pay and get):
-        st, d = svc.builder("/offer", {"text": text}, timeout=60)
-        if st == 200:
-            values.update({k: str(d.get(k) or "") for k in ("pay", "years_paying", "get", "years_total")})
-            if d.get("period") == "month" and values["pay"]:
-                values["pay"] = str(float(values["pay"]) * 12)
+def offer_result(v):
     try:
-        P, N, G, M, R = float(values["pay"]), int(float(values["years_paying"])), float(values["get"]), int(float(values["years_total"])), float(values["safe_rate"]) / 100
-        flows = [-P] * N + [0] * (M - N) + [G]
-        rate = irr(flows)
-        paid = P * N
-        fv_safe = sum(P * ((1 + R) ** (M - t)) for t in range(N))
-        result = {"paid": paid, "rate": rate * 100, "fv_safe": fv_safe, "gain": G - paid, "verdict": "caution" if rate < R else "clear",
-                  "spoken": f"You pay {CURRENCY}{paid:,.0f} in total and get {CURRENCY}{G:,.0f} back after {M} years. That is about {rate*100:.1f} percent a year. The same money in a plain deposit at {R*100:.0f} percent would become {CURRENCY}{fv_safe:,.0f}."}
-        event("offer", member, {"rate": round(rate * 100, 1), "safe": R * 100})
-    except Exception:
-        result = {"error": "Please fill in the four numbers."}
-    return render("offer.html", request, result=result, values=values)
+        P, N, G, M, R = float(v["pay"]), int(v["years_paying"]), float(v["get"]), int(v["years_total"]), float(v["safe_rate"]) / 100
+        if not (P > 0 and G > 0 and 0 < N <= M <= 60):
+            return None
+        rate = irr([-P] * N + [0] * (M - N) + [G])
+    except (KeyError, ValueError, OverflowError):
+        return None
+    paid, fv = P * N, sum(P * ((1 + R) ** (M - t)) for t in range(N))
+    lead = "This offer pays less than a plain deposit" if rate < R else "This offer pays more than a plain deposit"
+    return {"paid": round(paid), "get": round(G), "years": M, "rate": round(rate * 100, 1), "safe_rate": R * 100, "fv_safe": round(fv), "level": "caution" if rate < R or rate > 0.15 else "clear", "lead": lead, "currency": CURRENCY,
+            "too_good": rate > 0.15,
+            "spoken": f"{lead}. You pay {cash(paid)} in total and get {cash(G)} back after {M} years, about {rate * 100:.1f} percent a year. A deposit at {R * 100:g} percent would become {cash(fv)}."
+                      + (" A promise this high is itself a warning sign." if rate > 0.15 else "")}
+
+
+@app.get("/offer")
+def offer_page():
+    return RedirectResponse("/try", status_code=302)
 
 
 # ------------------------------------------------------------------ apps
@@ -496,7 +526,33 @@ def app_sprite_name(owner, slug):
     return f"hm-x-app-{owner}-{slug}"[:60]
 
 
+COPY_DB = """python3 - <<'P'
+import os, sqlite3
+live, keep = "/home/sprite/app/data/app.db", "/home/sprite/app/data/before-checks.db"
+a, b = (live, keep) if "%s" == "save" else (keep, live)
+if os.path.exists(a):
+    x, y = sqlite3.connect(a), sqlite3.connect(b)
+    x.backup(y); x.close(); y.close()
+    if a == keep: os.remove(keep)
+    print("ok")
+P"""
+
+
 def run_app_checks(sprite, checks, base=""):
+    """The checks add rows. They run between a copy of the data and putting that copy back, so none of them stay."""
+    saved = "ok" in S.exec(sprite, COPY_DB % "save", timeout_ms=30000)["stdout"]
+    if not saved and svc.http("GET", svc.app_url(sprite) + "/elf/about", timeout=40)[0] == 200:
+        saved = "ok" in S.exec(sprite, COPY_DB % "save", timeout_ms=30000)["stdout"]
+        if not saved:
+            return ["the app's data could not be copied, so its checks were not run"]
+    try:
+        return _app_checks(sprite, checks, base)
+    finally:
+        if saved and "ok" not in S.exec(sprite, COPY_DB % "back", timeout_ms=30000)["stdout"]:
+            raise RuntimeError("the app's data could not be put back after its checks")
+
+
+def _app_checks(sprite, checks, base=""):
     """Code decides. Returns list of error strings."""
     url = svc.app_url(sprite)
     errs = []
@@ -537,25 +593,10 @@ def start_app_service(sprite, owner, needs_docs):
     if needs_docs and MEMBERS.get(owner, {}).get("docs"):
         env_["DOCS_URL"] = f"http://docs-{owner}--hm-records.sprite.internal"
     S.put_service(sprite, "http", 8080, shell="python3 /home/sprite/app/kit/serve.py", env=env_, description="Elf family app")
+    S.restart_service(sprite, "http")  # the same settings alone do not reload the code
 
 
-@app.post("/make")
-async def make(request: Request, text: str = Form("")):
-    member, guest = who(request)
-    if not text.strip():
-        return RedirectResponse("/", status_code=303)
-    if guest:
-        ok, msg = guest_allow(request, "make")
-        if not ok:
-            return render("message.html", request, title="Workshop full", text=msg, replay=True)
-    jid = uuid.uuid4().hex[:10]
-    with db() as c:
-        c.execute("INSERT INTO jobs(id,kind,owner,status,step,request,created) VALUES(?,?,?,?,?,?,?)", (jid, "make", member, "running", "understanding the request", json.dumps({"text": text.strip()[:2000]}), now()))
-    threading.Thread(target=run_make, args=(jid, member, text.strip()), daemon=True).start()
-    return remember_job(request, RedirectResponse(f"/make/{jid}", status_code=303), jid)
-
-
-def run_make(jid, owner, text):
+def run_make(jid, owner, text, gkey=None):
     t0 = time.time()
     keep_awake(15)
     sprite = None
@@ -569,8 +610,8 @@ def run_make(jid, owner, text):
         with db() as c:
             if c.execute("SELECT 1 FROM apps WHERE slug=?", (f"{owner}-{slug}",)).fetchone():
                 slug = f"{slug}-{jid[:4]}"
-        full = f"{owner}-{slug}"
-        sprite = app_sprite_name(owner, slug)
+        full = f"{owner}-{slug}" if owner in MEMBERS else f"guest-{slug}-{jid[:8]}"  # guests open apps by address, so it must not be guessable
+        sprite = app_sprite_name(owner, slug) if owner in MEMBERS else f"hm-x-app-guest-{jid[:8]}-{slug}"[:60]
         job_update(jid, step=f"forking a sealed computer for '{spec.get('title')}'")
         tmpl = APP_TEMPLATE.format(owner=owner if owner in MEMBERS else "guest")
         S.fork(tmpl, S.latest_checkpoint(tmpl) or "v1", sprite)
@@ -613,7 +654,11 @@ def run_make(jid, owner, text):
         job_update(jid, status="done", result=res, finished=now(), seconds=res["seconds"])
         event("make", owner, res, res["seconds"])
     except Exception as e:
-        job_update(jid, status="failed", result={"error": str(e)[:600], "seconds": round(time.time() - t0, 1)}, finished=now(), seconds=round(time.time() - t0, 1))
+        no_model = "model" in str(e) and "error" in str(e)
+        if gkey:  # a failed build does not use up the guest's one app
+            with db() as c:
+                c.execute("UPDATE guests SET apps=MAX(apps-1,0) WHERE key=? AND day=?", (gkey, datetime.now(TZ).strftime("%Y-%m-%d")))
+        job_update(jid, status="failed", result={"error": "App building is off at the moment, because the AI model that writes the code is not connected. Checks and money offers still work." if no_model else str(e)[:600], "offline": no_model, "seconds": round(time.time() - t0, 1)}, finished=now(), seconds=round(time.time() - t0, 1))
         event("make_failed", owner, {"error": str(e)[:300]}, round(time.time() - t0, 1))
         if sprite:
             threading.Thread(target=lambda: _destroy(sprite), daemon=True).start()
@@ -624,8 +669,7 @@ def make_page(request: Request, jid: str):
     j = job_get(jid)
     if not j or not may_see(request, j):
         return render("message.html", request, title="Not available", text="That job does not exist, or it belongs to someone else.")
-    j["request"] = json.loads(j["request"]) if j.get("request") else {}
-    return render("make.html", request, job=j)
+    return try_page(request, j)
 
 
 def get_app(slug, member):
@@ -639,6 +683,17 @@ def get_app(slug, member):
     return a
 
 
+# The app's computer has no internet. This stops its page from sending anything out through the visitor's browser.
+APP_HEADERS = {"Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; font-src 'self'; script-src 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; form-action 'self'; base-uri 'none'; frame-ancestors 'self'",
+               "Referrer-Policy": "no-referrer", "X-Content-Type-Options": "nosniff"}
+
+
+def app_next(data, home):
+    """Where an app wants to go after a save. Only places inside that app are allowed."""
+    to = data.decode("utf-8", "replace") if isinstance(data, bytes) else ""
+    return to if re.fullmatch(re.escape(home) + r"[\w/.?=&%-]*", to) and ".." not in to else home
+
+
 @app.api_route("/a/{slug}", methods=["GET"])
 def app_root_redirect(slug: str):
     return RedirectResponse(f"/a/{slug}/", status_code=302)
@@ -647,8 +702,15 @@ def app_root_redirect(slug: str):
 @app.api_route("/a/{slug}/{path:path}", methods=["GET", "POST"])
 async def app_proxy(request: Request, slug: str, path: str):
     member, guest = who(request)
-    a = get_app(slug, member) if not guest else None
-    if not a and guest:
+    sample = slug.startswith("sample-")
+    a = get_app(slug, member) if not guest and not sample else None
+    if sample:
+        with db() as c:
+            r = c.execute("SELECT * FROM apps WHERE slug=? AND owner='sample'", (slug,)).fetchone()
+        a = dict(r) if r else None
+        if a and request.method != "GET":
+            return RedirectResponse(f"/a/{slug}/?msg=" + quote("This is a sample, so nothing is saved. Ask Elf to make one for you."), status_code=303)
+    elif not a and guest:
         with db() as c:
             r = c.execute("SELECT * FROM apps WHERE slug=? AND owner='guest'", (slug,)).fetchone()
         a = dict(r) if r else None
@@ -660,10 +722,10 @@ async def app_proxy(request: Request, slug: str, path: str):
     st, data = svc.http(request.method, url, body if request.method == "POST" else None, headers, timeout=60, raw=True)
     if st == 0:
         return render("message.html", request, title="The app is waking up", text="Its computer was asleep. Try again in a few seconds.")
-    if st == 303 or st == 302:
-        return RedirectResponse(f"/a/{slug}/?msg=Saved.", status_code=303)
+    if st in (302, 303):
+        return RedirectResponse(app_next(data, f"/a/{slug}/"), status_code=303)
     ctype = "application/json" if path.startswith("elf/") else "text/html; charset=utf-8"
-    return Response(content=data, status_code=st, media_type=ctype)
+    return Response(content=data, status_code=st, media_type=ctype, headers=APP_HEADERS)
 
 
 @app.get("/apps/{slug}/card", response_class=HTMLResponse)
@@ -710,7 +772,7 @@ async def change(request: Request, slug: str, text: str = Form("")):
     member, _ = who(request)
     a = get_app(slug, member)
     if not a or not text.strip():
-        return RedirectResponse("/", status_code=303)
+        return RedirectResponse("/try", status_code=303)
     cid = uuid.uuid4().hex[:8]
     with db() as c:
         c.execute("INSERT INTO changes(id,slug,owner,request,status,created) VALUES(?,?,?,?,?,?)", (cid, slug, member, text.strip()[:2000], "building", now()))
@@ -790,8 +852,8 @@ async def preview_proxy(request: Request, cid: str, path: str):
     url = svc.app_url(ch["preview"]) + "/" + path + (("?" + request.url.query) if request.url.query else "")
     st, data = svc.http(request.method, url, body if request.method == "POST" else None, {"x-elf-base": f"/pv/{cid}", "content-type": request.headers.get("content-type", "application/x-www-form-urlencoded")}, timeout=60, raw=True)
     if st in (302, 303):
-        return RedirectResponse(f"/pv/{cid}/?msg=Saved.", status_code=303)
-    return Response(content=data, status_code=st or 502, media_type="text/html; charset=utf-8")
+        return RedirectResponse(app_next(data, f"/pv/{cid}/"), status_code=303)
+    return Response(content=data, status_code=st or 502, media_type="text/html; charset=utf-8", headers=APP_HEADERS)
 
 
 @app.post("/apps/{slug}/change/{cid}/decide")
@@ -834,7 +896,7 @@ def undo(request: Request, slug: str, how: str = Form("last")):
     member, _ = who(request)
     a = get_app(slug, member)
     if not a:
-        return RedirectResponse("/", status_code=303)
+        return RedirectResponse("/try", status_code=303)
     try:
         if how == "last":
             vs = sorted(json.loads(S.exec(a["sprite"], "ls /home/sprite/app/versions | python3 -c 'import sys,json; print(json.dumps(sys.stdin.read().split()))'", timeout_ms=30000)["stdout"]), key=lambda v: int(v[1:]))
@@ -863,7 +925,7 @@ def handon(request: Request, slug: str, to: str = Form("guest")):
     member, _ = who(request)
     a = get_app(slug, member)
     if not a or to not in MEMBERS:
-        return RedirectResponse("/", status_code=303)
+        return RedirectResponse("/try", status_code=303)
     new_slug = f"{to}-{slug.split('-', 1)[1]}-copy"
     sprite = app_sprite_name(to, slug.split("-", 1)[1] + "-copy")
     try:
@@ -881,7 +943,7 @@ def handon(request: Request, slug: str, to: str = Form("guest")):
         event("handon", member, {"from": slug, "to": to})
     except Exception as e:
         event("handon_failed", member, {"error": str(e)[:200]})
-    return RedirectResponse("/", status_code=303)
+    return RedirectResponse("/try", status_code=303)
 
 
 # ------------------------------------------------------------------ board (admin)
@@ -891,7 +953,7 @@ def board(request: Request):
     if not MEMBERS.get(member, {}).get("admin"):
         return render("message.html", request, title="Family board", text="Only the family admin can see the board.")
     with db() as c:
-        apps = [dict(r) for r in c.execute("SELECT * FROM apps WHERE owner!='guest' ORDER BY owner, created")]
+        apps = [dict(r) for r in c.execute("SELECT * FROM apps WHERE owner NOT IN ('guest','sample') ORDER BY owner, created")]
         week = (datetime.now(TZ) - timedelta(days=7)).isoformat()
         checks = [dict(r) for r in c.execute("SELECT id, kind, owner, result, created, seconds FROM jobs WHERE kind='check' AND created>? ORDER BY created DESC", (week,))]
         events = [dict(r) for r in c.execute("SELECT * FROM events ORDER BY id DESC LIMIT 40")]
@@ -969,7 +1031,7 @@ def job_nightly(request: Request):
     out = {"checkpointed": [], "deleted": [], "errors": []}
     stamp = datetime.now(TZ).strftime("night-%Y%m%d")
     with db() as c:
-        apps = [dict(r) for r in c.execute("SELECT * FROM apps")]
+        apps = [dict(r) for r in c.execute("SELECT * FROM apps WHERE owner!='sample'")]
     for a in apps:
         try:
             if a.get("expires") and a["expires"] < now():

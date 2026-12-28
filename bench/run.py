@@ -7,22 +7,13 @@ reqs = json.load(open(os.path.join(os.path.dirname(__file__), "requests.json")))
 rows = []
 for text in reqs:
     t0 = time.time()
-    req = urllib.request.Request(URL + "/make", data=urllib.parse.urlencode({"text": text}).encode(), method="POST")
-    opener = urllib.request.build_opener(urllib.request.HTTPRedirectHandler)
-    class NoRedirect(urllib.request.HTTPRedirectHandler):
-        def redirect_request(self, *a, **k):
-            return None
-    opener = urllib.request.build_opener(NoRedirect)
-    try:
-        opener.open(req, timeout=60)
-        loc = None
-    except urllib.error.HTTPError as e:
-        loc = e.headers.get("location")
-    jid = (loc or "").rstrip("/").split("/")[-1]
+    opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor())  # a build can only be watched by the browser that asked
+    d = json.loads(opener.open(URL + "/ask", data=urllib.parse.urlencode({"text": text}).encode(), timeout=60).read())
+    jid = d.get("job", "none") if d.get("kind") == "make" else "none"
     status, result = "missing", {}
     for _ in range(90):
         time.sleep(4)
-        d = json.loads(urllib.request.urlopen(URL + f"/jobs/{jid}.json", timeout=30).read())
+        d = json.loads(opener.open(URL + f"/jobs/{jid}.json", timeout=30).read())
         status, result = d.get("status"), d.get("result") or {}
         if status in ("done", "failed"):
             break

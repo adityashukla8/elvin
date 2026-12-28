@@ -70,5 +70,42 @@ class Payments(unittest.TestCase):
         self.assertEqual(r["payment"]["amount"], "2500")
 
 
+class SenderAndSite(unittest.TestCase):
+    def level(self, text):
+        return checker.check_email(text=text)["verdict"]["level"]
+
+    def test_swapped_characters_in_sender(self):
+        self.assertEqual(self.level("From: Amazon <help@amaz0n-orders.co>\nSubject: Order\nHello"), "danger")
+
+    def test_rushed_for_a_code(self):
+        self.assertEqual(self.level("Your account will be suspended today. Verify immediately and share the OTP."), "danger")
+
+    def test_a_plain_code_message_is_not_danger(self):
+        self.assertEqual(self.level("Your OTP is 123456. Do not share it with anyone."), "clear")
+
+    def site(self, host, human):
+        return checker.classify_url({"final_url": "https://" + host, "final_host": host, "https": True, "human_check": human})["level"]
+
+    def test_human_check_is_not_a_clean_bill(self):
+        self.assertEqual(self.site("some-shop.example", True), "unknown")
+        self.assertEqual(self.site("www.paypal.com", True), "clear")
+        self.assertIsNone(checker.own_address("sites.google.com"))
+
+
+class BillDetails(unittest.TestCase):
+    def pairs(self, text):
+        return {d["label"]: d["value"] for d in checker.details(text)}
+
+    def test_card_statement(self):
+        d = self.pairs("Account No: XX991234\nMinimum Amount Due: ₹1,250.00\nTotal Amount Due: ₹24,310.50\nPayment Due Date: 14 Jan 2027")
+        self.assertIn("24,310.50", d["Amount due"])
+        self.assertIn("1,250.00", d["Minimum due"])
+        self.assertEqual(d["Due date"], "14 Jan 2027")
+        self.assertEqual(d["Reference"], "XX991234")
+
+    def test_only_what_is_there(self):
+        self.assertEqual(self.pairs("Hello, see you on Sunday. Bring 2 cakes."), {})
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -2,7 +2,7 @@
 """Create or update the whole Elf installation on Fly.io Sprites from this repo.
 
 Idempotent. Needs .env (see .example.env) with an organization token. Run:  python3 ops/setup.py [step...]
-Steps: templates, services, hub, grants, automations, all (default).
+Steps: templates, checkers, services, hub, samples, grants, automations, all (default).
 """
 import json, os, sys, time
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -23,7 +23,8 @@ OWNERS = {"dad": ["hm-app", "hm-owner-dad", "hm-docs-dad"], "mum": ["hm-app", "h
 
 
 def read(rel):
-    return open(os.path.join(ROOT, rel)).read()
+    raw = open(os.path.join(ROOT, rel), "rb").read()
+    return raw if rel.endswith((".woff2", ".webp")) else raw.decode()
 
 
 def ensure(name, labels, limit):
@@ -52,7 +53,7 @@ def templates():
     S.set_policy(T, S.DENY_ALL)
     assert wait_http(S, T, 8080, "/elf/about"), "template app did not start"
     cp = S._last(S.checkpoint(T, comment="kit " + time.strftime("%Y%m%d%H%M")))
-    cid = [c["id"] for c in S.checkpoints(T)][-1]
+    cid = S.latest_checkpoint(T)
     for o, labels in OWNERS.items():
         n = f"hm-x-template-app-{o}"
         if S.exists(n):
@@ -64,17 +65,20 @@ def templates():
         S.set_spend_limit(n, E.get("APP_SPEND_LIMIT", "0.15"))
         S.checkpoint(n, "v1", f"owner template {o}")
         print("owner template", n, labels)
-    # checker templates: tools, open internet, then a sealed fork
+
+
+def checkers():
+    # tools and open internet, then a sealed fork
     C = "hm-x-template-check"
     ensure(C, ["hm-check"], "0.25")
-    r = S.exec(C, "which zbarimg pdftotext >/dev/null && python3 -c 'import playwright, pyaxmlparser, PIL' 2>/dev/null && echo ready || echo missing", timeout_ms=30000)
+    r = S.exec(C, "which zbarimg pdftotext tesseract >/dev/null && python3 -c 'import playwright, pyaxmlparser, PIL' 2>/dev/null && echo ready || echo missing", timeout_ms=30000)
     if "ready" not in r["stdout"]:
-        S.exec(C, "sudo apt-get update -qq; sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq zbar-tools poppler-utils unzip file; python3 -m pip install --quiet --user playwright pyaxmlparser pillow; PATH=$HOME/.local/bin:$PATH python3 -m playwright install --with-deps chromium", timeout_ms=600000)
+        S.exec(C, "sudo apt-get update -qq; sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq zbar-tools poppler-utils tesseract-ocr unzip file; python3 -m pip install --quiet --user playwright pyaxmlparser pillow; PATH=$HOME/.local/bin:$PATH python3 -m playwright install --with-deps chromium", timeout_ms=600000)
     S.write_file(C, "/home/sprite/check/run.py", read("checker/run.py"))
     S.exec(C, "mkdir -p /home/sprite/job", timeout_ms=20000)
     own(C, "/home/sprite/check /home/sprite/job")
     S.checkpoint(C, comment="checker " + time.strftime("%Y%m%d%H%M"))
-    cid = [c["id"] for c in S.checkpoints(C)][-1]
+    cid = S.latest_checkpoint(C)
     CS = "hm-x-template-check-sealed"
     if S.exists(CS):
         S.delete(CS)
@@ -84,7 +88,69 @@ def templates():
     S.set_policy(CS, S.DENY_ALL)
     S.set_spend_limit(CS, "0.25")
     S.checkpoint(CS, comment="sealed checker")
-    print("templates done")
+    print("checkers done")
+
+
+SAMPLES = {
+    "medicines": ("Mum", "meds", [("Amlodipine 5 mg", "Morning", 0, 21), ("Metformin 500 mg", "Morning", 0, 34), ("Vitamin D", "Afternoon", None, 5), ("Atorvastatin 10 mg", "Night", None, 18)], ["name", "when", "taken", "left"]),
+    "policies": ("Dad", "pol", [("Health cover", "Mum and Dad", 28400, 6, "Ravi, 98xxxxxx10"), ("Car insurance", "The blue car", 9150, 31, "Garage desk"), ("Term life", "Dad", 18200, 97, "Meera, 97xxxxxx22")], ["name", "covers", "premium", "due", "agent"]),
+    "spending": ("Son", "sp", [("Electricity bill", 3120, "Dad", -1), ("Vegetables", 640, "Mum", -2), ("Gas cylinder", 905, "Me", -4), ("School fees", 12500, "Dad", -8), ("Milk, monthly", 1860, "Mum", -10)], ["what", "amount", "who", "day"]),
+}
+# Samples refill themselves with made-up rows once a day, so their dates never go stale.
+REFILL = """
+
+_rows, _names, _dates, _done = %r, %r, ("taken", "due", "day"), []
+
+
+def _refill():
+    if _done == [today()]:
+        return
+    now = datetime.date.today()
+    for r in %s.all():
+        %s.delete(r["id"])
+    for row in _rows:
+        v = dict(zip(_names, row))
+        for k in _dates:
+            if v.get(k) is not None:
+                v[k] = max(now + datetime.timedelta(days=v[k]), now.replace(day=1)).isoformat()
+        %s.add(**v)
+    _done[:] = [today()]
+
+
+_home = app.routes[("GET", "/")]
+app.routes[("GET", "/")] = lambda ctx: (_refill(), _home(ctx))[1]
+"""
+
+
+def samples():
+    """Three finished apps any visitor can open and nobody can change. Each has its own sealed Sprite."""
+    rows = []
+    for n, (who, var, data, names) in SAMPLES.items():
+        sp, tmpl = f"hm-x-app-sample-{n}", "hm-x-template-app-guest"
+        if S.exists(sp):
+            S.delete(sp)
+            time.sleep(2)
+        S.fork(tmpl, S.latest_checkpoint(tmpl), sp)
+        code = read(f"kit/samples/{n}.py").replace("from kit import *", "from kit import *\nimport datetime", 1) + REFILL % (data, names, var, var, var)
+        S.write_file(sp, "/home/sprite/app/versions/v1/app.py", code)
+        S.exec(sp, "rm -f /home/sprite/app/data/*", timeout_ms=20000)
+        own(sp, "/home/sprite/app")
+        S.put_service(sp, "http", 8080, shell="python3 /home/sprite/app/kit/serve.py", env={"APP_DIR": "/home/sprite/app", "PORT": "8080", "OWNER": who, "CURRENCY": E.get("CURRENCY", "₹")}, description="Elf sample app")
+        S.restart_service(sp, "http")
+        S.set_spend_limit(sp, E.get("APP_SPEND_LIMIT", "0.15"))
+        assert wait_http(S, sp, 8080, "/elf/about"), sp + " did not start"
+        S.checkpoint(sp, "ready", "sample")
+        title = json.loads(S.exec(sp, "curl -s http://127.0.0.1:8080/elf/about", timeout_ms=20000)["stdout"])["title"]
+        rows.append((f"sample-{n}", sp, title))
+        print("sample", sp)
+    S.write_file("hm-hub", "/tmp/samples.json", json.dumps(rows))
+    print(S.exec("hm-hub", """python3 - <<'P'
+import json, sqlite3
+c = sqlite3.connect("/home/sprite/hub/data/hub.db")
+for slug, sprite, title in json.load(open("/tmp/samples.json")):
+    c.execute("INSERT OR REPLACE INTO apps(slug,sprite,owner,title,description,needs_docs,current,versions,created) VALUES(?,?,'sample',?,'',0,'v1',1,datetime('now'))", (slug, sprite, title))
+c.commit(); print("listed")
+P""", timeout_ms=20000)["stdout"])
 
 
 def services():
@@ -92,6 +158,7 @@ def services():
     S.write_file("hm-builder", "/home/sprite/builder/server.py", read("builder/server.py"))
     own("hm-builder", "/home/sprite/builder")
     S.put_service("hm-builder", "build", 8090, shell="python3 /home/sprite/builder/server.py", env={"MODEL_NAME": E.get("MODEL_NAME", "claude-sonnet-5-6"), "PORT": "8090"}, description="Elf builder: the only Sprite that may call the model")
+    S.restart_service("hm-builder", "build")
     S.set_policy("hm-builder", S.DENY_ALL)
     ensure("hm-records", ["hm-records"], E.get("RECORDS_SPEND_LIMIT", "0.50"))
     S.exec("hm-records", "which pdftotext >/dev/null || (sudo apt-get update -qq; sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq poppler-utils)", timeout_ms=400000)
@@ -109,7 +176,11 @@ def hub():
     H = "hm-hub"
     ensure(H, ["hm-hub"], E.get("HUB_SPEND_LIMIT", "1.50"))
     S.exec(H, "python3 -c 'import fastapi, uvicorn, jinja2, multipart' 2>/dev/null || python3 -m pip install --quiet --user fastapi uvicorn jinja2 python-multipart", timeout_ms=400000)
-    files = {"app.py": "hub/app.py", "services.py": "hub/services.py", "spritesapi.py": "ops/spritesapi.py", "kit/kit.py": "kit/kit.py", "kit/serve.py": "kit/serve.py", "kit/KIT.md": "kit/KIT.md", "static/app.css": "hub/static/app.css", "static/app.js": "hub/static/app.js"}
+    files = {"app.py": "hub/app.py", "services.py": "hub/services.py", "router.py": "hub/router.py", "spritesapi.py": "ops/spritesapi.py", "kit/kit.py": "kit/kit.py", "kit/serve.py": "kit/serve.py", "kit/KIT.md": "kit/KIT.md"}
+    for base, _, names in os.walk(os.path.join(ROOT, "hub/static")):
+        for n in names:
+            rel = os.path.relpath(os.path.join(base, n), os.path.join(ROOT, "hub"))
+            files[rel] = "hub/" + rel
     for f in os.listdir(os.path.join(ROOT, "hub/templates")):
         files["templates/" + f] = "hub/templates/" + f
     for dst, src in files.items():
@@ -122,6 +193,8 @@ def hub():
     env = {k: E[k] for k in keys if E.get(k)}
     env.update({"HUB_PUBLIC_URL": pub, "PORT": "8080", "CURRENCY": E.get("CURRENCY", "₹"), "PATH": "/home/sprite/.local/bin:/usr/local/bin:/usr/bin:/bin"})
     S.put_service(H, "http", 8080, shell="cd /home/sprite/hub && /home/sprite/.local/bin/uvicorn app:app --host 0.0.0.0 --port 8080", env=env, description="Elf hub: the family's front door")
+    S.restart_service(H, "http")  # new files alone do not reload the code
+    time.sleep(3)
     S.set_policy(H, [{"domain": "api.sprites.dev", "action": "allow"}, {"domain": "*", "action": "deny"}])
     assert wait_http(S, H, 8080, "/health", tries=40), "hub did not start"
     print("hub up at", pub)
@@ -150,6 +223,6 @@ if __name__ == "__main__":
     steps = sys.argv[1:] or ["all"]
     for st in steps:
         if st == "all":
-            grants(); templates(); services(); hub(); automations()
+            grants(); templates(); checkers(); services(); hub(); samples(); automations()
         else:
             globals()[st]()

@@ -33,8 +33,13 @@ def money(v):
         v = float(v or 0)
     except Exception:
         return esc(v)
-    s = f"{v:,.2f}".rstrip("0").rstrip(".") if v != int(v) else f"{int(v):,}"
-    return f"{CURRENCY}{s}"
+    sign, v = ("-" if v < 0 else ""), abs(round(v, 2))
+    whole, part = str(int(v)), (f"{v:.2f}"[-3:] if v != int(v) else "")
+    if CURRENCY == "₹" and len(whole) > 3:  # 12,00,000
+        whole = re.sub(r"(?<=\d)(?=(\d\d)+$)", ",", whole[:-3]) + "," + whole[-3:]
+    else:
+        whole = f"{int(whole):,}"
+    return f"{sign}{CURRENCY}{whole}{part}"
 
 
 def today():
@@ -171,6 +176,62 @@ class Docs:
         return (d or {}).get("text", "")
 
 
+LOOKS = {  # accent, deep accent, wash, sky top
+    "pine": ("#0e6450", "#094a3b", "#e0f1eb", "#bfe3d6"), "sky": ("#1a5f8a", "#12466a", "#e1f0f8", "#b5dcf0"),
+    "clay": ("#a8442a", "#83321d", "#fbeae3", "#f8cfbd"), "gold": ("#8a5a00", "#694400", "#fdf1d6", "#fbdc98"),
+    "rose": ("#a83253", "#82233e", "#fbe7ec", "#f8c9d4"), "slate": ("#3d5560", "#2a3e47", "#e8eef0", "#c8d6db"),
+}
+ICONS = {
+    "list": "M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01",
+    "bill": "M6 3h12v18l-3-2-3 2-3-2-3 2V3ZM9 8h6M9 12h6",
+    "pill": "m10.500 20.500 10-10a4.950 4.950 0 0 0-7-7l-10 10a4.950 4.950 0 0 0 7 7ZM8.500 8.500l7 7",
+    "shield": "M12 3 4 6v6c0 5 3.500 8 8 9 4.500-1 8-4 8-9V6l-8-3Zm-3 9 2 2 4-4",
+    "phone": "M5 4h4l2 5-2.500 1.500a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2Z",
+    "home": "m3 11 9-8 9 8M5 9.500V21h14V9.500M10 21v-6h4v6",
+    "cart": "M3 4h2l2.500 11h10L20 7H6M9 20h.01M17 20h.01",
+    "heart": "M12 20S4 15 4 9a4 4 0 0 1 8-1 4 4 0 0 1 8 1c0 6-8 11-8 11Z",
+    "calendar": "M4 6h16v15H4V6Zm0 5h16M8 3v4M16 3v4",
+    "book": "M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3V4Zm0 13a3 3 0 0 1 3-3h11",
+    "car": "M4 16v-4l2-5h12l2 5v4H4Zm0 0v3M20 16v3M4 12h16M8 16h.01M16 16h.01",
+    "plant": "M12 21v-9M12 12c0-4-3-6-7-6 0 4 3 6 7 6ZM12 9c0-3 2-5 6-5 0 4-2 5-6 5",
+    "money": "M3 6h18v12H3V6Zm9 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM6 9h.01M18 15h.01",
+    "food": "M7 3v7a2 2 0 0 0 2 2v9M5 3v5M9 3v5M17 21v-7h-3c0-6 1-11 3-11v18",
+    "people": "M9 11a3.500 3.500 0 1 0 0-7 3.500 3.500 0 0 0 0 7Zm-6 9c0-4 2-6 6-6s6 2 6 6M16 4a3.500 3.500 0 0 1 0 7M18 14c2 .500 3 2.500 3 6",
+    "star": "m12 3 2.700 5.700 6.300.800-4.600 4.300 1.200 6.200-5.600-3-5.600 3 1.200-6.200L3 9.500l6.300-.800L12 3Z",
+}
+
+
+def icon(name, size=24):
+    return (f'<svg width="{size}" height="{size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" '
+            f'stroke-linejoin="round" aria-hidden="true"><path d="{ICONS.get(name, ICONS["list"])}"/></svg>')
+
+
+def nice_date(s):
+    """2027-01-05 becomes 5 Jan, with the year when it is not this year."""
+    d = parse_date(s)
+    if not d:
+        return "" if s is None else str(s)
+    return f"{d.day} {d:%b}" + ("" if d.year == _dt.date.today().year else f" {d.year}")
+
+
+def due_words(s):
+    """(words, level) for a due date. level is late, soon or later."""
+    n = days_until(s)
+    if n is None:
+        return "", "later"
+    if n < 0:
+        return ("1 day late" if n == -1 else f"{-n} days late"), "late"
+    if n == 0:
+        return "Today", "soon"
+    if n == 1:
+        return "Tomorrow", "soon"
+    return (f"In {n} days", "soon" if n <= 3 else "later") if n <= 14 else (nice_date(s), "later")
+
+
+def _label(name):
+    return name.replace("_", " ").capitalize()
+
+
 class Ctx:
     """What a page handler gets: the request, the tables, and the HTML helpers."""
 
@@ -182,76 +243,161 @@ class Ctx:
         self.today = today()
         self.message = query.get("msg", [""])[0]
 
-    # ---- HTML pieces --------------------------------------------------
+    # ---- words ----------------------------------------------------------
     def heading(self, text, sub=None):
-        return f'<h2>{esc(text)}</h2>' + (f'<p class="sub">{esc(sub)}</p>' if sub else "")
+        return f'<div class="head"><h2>{esc(text)}</h2>' + (f'<p>{esc(sub)}</p>' if sub else "") + "</div>"
 
     def text(self, s):
-        return f'<p>{esc(s)}</p>'
+        return f'<p class="say">{esc(s)}</p>'
 
     def notice(self, s, kind="info"):
         return f'<div class="notice {esc(kind)}">{esc(s)}</div>'
 
+    # ---- numbers --------------------------------------------------------
+    def hero(self, label, value, sub=None, part=None, whole=None):
+        """The one number the member opens the app for. part and whole draw a progress bar under it."""
+        bar = self._bar(part, whole) if whole else ""
+        return f'<section class="hero"><p class="hero-l">{esc(label)}</p><p class="hero-v">{esc(value)}</p>{bar}' + (f'<p class="hero-s">{esc(sub)}</p>' if sub else "") + "</section>"
+
+    def _bar(self, part, whole):
+        try:
+            pc = max(0, min(100, round(100 * float(part or 0) / float(whole))))
+        except Exception:
+            pc = 0
+        return f'<div class="bar" role="img" aria-label="{pc} percent"><i style="width:{pc}%"></i></div>'
+
     def stat(self, label, value):
-        return f'<div class="stat"><div class="stat-v">{esc(value)}</div><div class="stat-l">{esc(label)}</div></div>'
+        return f'<div class="stat"><dt>{esc(label)}</dt><dd>{esc(value)}</dd></div>'
 
     def stats(self, pairs):
-        return '<div class="stats">' + "".join(self.stat(l, v) for l, v in pairs) + "</div>"
+        return '<dl class="stats">' + "".join(self.stat(l, v) for l, v in pairs) + "</dl>"
+
+    def progress(self, label, part, whole, sub=None):
+        return f'<section class="card prog"><h3>{esc(label)}</h3>{self._bar(part, whole)}' + (f"<p>{esc(sub)}</p>" if sub else "") + "</section>"
+
+    def bars(self, title, pairs, as_money=False):
+        """A small bar chart. pairs: (label, number), largest first."""
+        pairs = [(l, float(v or 0)) for l, v in pairs]
+        if not any(v for _, v in pairs):
+            return ""
+        top = max(v for _, v in pairs) or 1
+        rows = "".join(f'<li><span>{esc(l)}</span><b>{money(v) if as_money else f"{v:g}"}</b><i style="width:{max(1, round(100 * v / top))}%"></i></li>'
+                       for l, v in sorted(pairs, key=lambda x: -x[1])[:8] if v > 0)
+        return f'<section class="card"><h3>{esc(title)}</h3><ul class="bars">{rows}</ul></section>'
+
+    # ---- rows -----------------------------------------------------------
+    def _show(self, v, f):
+        kind = f["type"] if f else None
+        if kind == "money":
+            return money(v)
+        if kind == "bool":
+            return "Yes" if v else "No"
+        if kind == "date":
+            return esc(nice_date(v))
+        return esc(int(v) if isinstance(v, float) and v == int(v) else v)
+
+    def _post(self, table, verb, rid, inner, cls, label, extra="", ask=""):
+        conf = f' data-ask="{esc(ask)}"' if ask else ""
+        return (f'<form method="post" action="{esc(self.base)}/t/{esc(table.name)}/{verb}"{conf}><input type="hidden" name="id" value="{int(rid)}">'
+                f'<input type="hidden" name="_next" value="{esc(self.path)}">{extra}<button class="{cls}" type="submit" aria-label="{esc(label)}">{inner}</button></form>')
+
+    def list(self, rows, title, table=None, sub=None, amount=None, due=None, done=None, empty="Nothing here yet.", empty_sub="Add the first one and it will show up here."):
+        """Rows the member can tap. title, amount, due and done are field names, sub is a field name or a list of them.
+        done: a bool field (stays ticked) or a date field (ticked for today only, so it starts fresh every morning)."""
+        if not rows:
+            return f'<section class="empty"><span class="tile">{icon(self.app.icon, 30)}</span><h3>{esc(empty)}</h3><p>{esc(empty_sub)}</p><button type="button" class="btn primary" data-open hidden>Add one</button></section>'
+        subs = [sub] if isinstance(sub, str) else list(sub or [])
+        df = table.field(done) if table and done else None
+        daily = bool(df and df["type"] == "date")
+
+        def ticked(r):
+            return (r.get(done) == today()) if daily else bool(r.get(done)) if done else False
+
+        def item(r):
+            on, name = ticked(r), str(r.get(title) or "Untitled")
+            tick = ""
+            if df:
+                tick = self._post(table, "toggle", r["id"], '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.500" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 13 4.500 4.500L19 7"/></svg>',
+                                  "tick on" if on else "tick", f"{'Untick' if on else 'Tick'} {name}", f'<input type="hidden" name="field" value="{esc(done)}">')
+            line = ", ".join(x for x in (self._show(r.get(c), table.field(c) if table else None) for c in subs if r.get(c) not in (None, "")) if x)
+            words, lvl = due_words(r.get(due)) if due else ("", "")
+            right = (f'<b>{money(r.get(amount))}</b>' if amount else "") + (f'<span class="due {"later" if on else lvl}">{esc(nice_date(r.get(due)) if on else words)}</span>' if words else "")
+            body = f'<span class="what"><strong>{esc(name)}</strong>' + (f"<small>{line}</small>" if line else "") + f'</span><span class="right">{right}</span>'
+            if table:
+                body = f'<a href="{esc(self.base)}/t/{esc(table.name)}/edit?id={r["id"]}" aria-label="Open {esc(name)}">{body}</a>'
+            else:
+                body = f'<span class="flat">{body}</span>'
+            return f'<li class="{"off" if on else ""}">{tick}{body}</li>'
+
+        find = '<input class="find" type="search" data-find aria-label="Search this list" placeholder="Search" hidden>' if len(rows) > 8 else ""
+        todo, over = ([r for r in rows if not ticked(r)], [r for r in rows if ticked(r)]) if done and not daily else (rows, [])
+        out = find + (f'<ul class="rows">{"".join(item(r) for r in todo)}</ul>' if todo else '<p class="alldone">All done.</p>')
+        if over:
+            out += f'<details class="over"><summary>{esc(df["label"] if df else "Done")} ({len(over)})</summary><ul class="rows">{"".join(item(r) for r in over)}</ul></details>'
+        return f'<section class="listing">{out}</section>'
 
     def table(self, rows, columns, table=None, actions=True):
-        """rows: dicts. columns: list of (field_name, label) or field_name. table: Table, enables delete."""
-        cols = [(c, c.replace("_", " ").title()) if isinstance(c, str) else c for c in columns]
+        """A plain grid, for when several numbers must be compared. On a phone each row becomes a small card."""
+        cols = [(c, _label(c)) if isinstance(c, str) else c for c in columns]
         if not rows:
-            return '<p class="empty">Nothing here yet.</p>'
-        h = ['<div class="tablewrap"><table><thead><tr>'] + [f"<th>{esc(l)}</th>" for _, l in cols] + (["<th></th>"] if table and actions else []) + ["</tr></thead><tbody>"]
+            return self.list([], None)
+        fs = {c: (table.field(c) if table else None) for c, _ in cols}
+        num = {c for c, f in fs.items() if f and f["type"] in ("money", "number")}
+        h = ['<section class="card tablewrap"><table><thead><tr>'] + [f'<th{" class=num" if c in num else ""}>{esc(l)}</th>' for c, l in cols] + (["<th><span class=sr>Change</span></th>"] if table and actions else []) + ["</tr></thead><tbody>"]
         for r in rows:
-            h.append("<tr>")
-            for c, _ in cols:
-                v = r.get(c)
-                f = table.field(c) if table else None
-                if f and f["type"] == "money":
-                    v = money(v)
-                elif f and f["type"] == "bool":
-                    v = "Yes" if v else "No"
-                elif isinstance(v, float) and v == int(v):
-                    v = int(v)
-                h.append(f"<td>{esc(v)}</td>")
+            h.append("<tr>" + "".join(f'<td data-l="{esc(l)}"{" class=num" if c in num else ""}>{self._show(r.get(c), fs[c])}</td>' for c, l in cols))
             if table and actions:
-                h.append(f'<td class="act"><form method="post" action="{esc(self.base)}/t/{esc(table.name)}/delete"><input type="hidden" name="id" value="{r["id"]}"><button class="link" type="submit" onclick="return confirm(\'Remove this row?\')">Remove</button></form></td>')
+                h.append(f'<td class="act"><a href="{esc(self.base)}/t/{esc(table.name)}/edit?id={r["id"]}">Edit</a></td>')
             h.append("</tr>")
-        h.append("</tbody></table></div>")
-        return "".join(h)
+        return "".join(h) + "</tbody></table></section>"
 
-    def form(self, table, fields=None, submit="Add", values=None, action=None, voice=True):
-        """A form that adds a row to table. fields: subset of field names (default all)."""
+    # ---- input ----------------------------------------------------------
+    def form(self, table, fields=None, submit="Add", values=None, action=None, voice=True, _edit=None):
+        """A form that adds a row. The page shows it as one button that opens a panel."""
         values = values or {}
         names = fields or [f["name"] for f in table.fields]
-        action = action or f"{self.base}/t/{table.name}/add"
-        h = [f'<form method="post" action="{esc(action)}" class="card form" data-voice="{1 if voice else 0}">']
+        action = action or f"{self.base}/t/{table.name}/{'update' if _edit else 'add'}"
+        h = [f'<form method="post" action="{esc(action)}" class="form" data-voice="{1 if voice else 0}">', f'<input type="hidden" name="_next" value="{esc("/" if _edit else self.path)}">']
+        if _edit:
+            h.append(f'<input type="hidden" name="id" value="{int(_edit)}">')
         if voice:
-            h.append('<div class="voicebar"><button type="button" class="mic" data-mic aria-label="Speak this entry">'
-                     '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v5M8 22h8"/></svg> Speak it</button><span class="voicehint" data-voicehint>Say the whole entry in one sentence.</span></div>')
-        for n in names:
+            h.append('<div class="voicebar" hidden><button type="button" class="btn mic" data-mic>'
+                     '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v5M8 22h8"/></svg><span>Speak it</span></button><span class="voicehint" data-voicehint aria-live="polite">Say it all in one sentence.</span></div>')
+        for i, n in enumerate(names):
             f = table.field(n)
             if not f:
                 continue
-            fid = f"f_{table.name}_{n}"
-            v = values.get(n, "")
-            lab = f'<label for="{fid}">{esc(f["label"])}</label>'
-            if f["type"] == "choice":
+            fid, v = f"f_{table.name}_{n}", values.get(n, "")
+            lab, common = f'<label for="{fid}">{esc(f["label"])}</label>', f'id="{fid}" name="{esc(n)}" data-label="{esc(f["label"])}"'
+            if f["type"] == "choice" and 1 < len(f["choices"] or []) <= 5:
+                cs = f["choices"]
+                chips = "".join(f'<label><input type="radio" name="{esc(n)}" value="{esc(c)}" {"checked" if c == (v or cs[0]) else ""}><span>{esc(c)}</span></label>' for c in cs)
+                h.append(f'<fieldset class="field chips" data-label="{esc(f["label"])}" data-name="{esc(n)}" data-type="choice"><legend>{esc(f["label"])}</legend><div>{chips}</div></fieldset>')
+            elif f["type"] == "choice":
                 opts = "".join(f'<option value="{esc(c)}" {"selected" if c == v else ""}>{esc(c)}</option>' for c in (f["choices"] or []))
-                h.append(f'<div class="field">{lab}<select id="{fid}" name="{esc(n)}" data-label="{esc(f["label"])}">{opts}</select></div>')
+                h.append(f'<div class="field">{lab}<select {common}>{opts}</select></div>')
             elif f["type"] == "bool":
-                h.append(f'<div class="field check"><input type="checkbox" id="{fid}" name="{esc(n)}" value="1" data-label="{esc(f["label"])}" {"checked" if v else ""}>{lab}</div>')
+                h.append(f'<div class="field check"><input type="hidden" name="_bools" value="{esc(n)}"><input type="checkbox" {common} value="1" {"checked" if v else ""}>{lab}</div>')
             elif f["type"] == "note":
-                h.append(f'<div class="field">{lab}<textarea id="{fid}" name="{esc(n)}" rows="3" data-label="{esc(f["label"])}">{esc(v)}</textarea></div>')
+                h.append(f'<div class="field">{lab}<textarea {common} rows="3">{esc(v)}</textarea></div>')
             else:
                 itype = {"number": "number", "money": "number", "date": "date"}.get(f["type"], "text")
-                step = ' step="any" inputmode="decimal"' if itype == "number" else ""
-                dv = f' value="{esc(v or (today() if f["type"] == "date" and not v else v))}"' if (v or f["type"] == "date") else ""
-                h.append(f'<div class="field">{lab}<input type="{itype}"{step} id="{fid}" name="{esc(n)}" data-label="{esc(f["label"])}" data-type="{f["type"]}"{dv}></div>')
-        h.append(f'<button type="submit" class="primary">{esc(submit)}</button></form>')
-        return "".join(h)
+                extra = ' step="any" inputmode="decimal"' if itype == "number" else ""
+                if itype == "number" and isinstance(v, float) and v == int(v):
+                    v = int(v)
+                if f["type"] == "date" and not v and not _edit:
+                    v = today()
+                need = " required" if i == 0 and f["type"] == "text" else ""
+                box = f'<input type="{itype}"{extra} {common} data-type="{f["type"]}" value="{esc(v)}"{need} autocomplete="off">'
+                h.append(f'<div class="field">{lab}' + (f'<span class="cash"><i>{esc(CURRENCY)}</i>{box}</span>' if f["type"] == "money" else box) + "</div>")
+        h.append(f'<button type="submit" class="btn primary">{esc(submit)}</button></form>')
+        inner = "".join(h)
+        return inner if _edit else f'<section class="card sheet" data-sheet="{esc(submit)}"><h3>{esc(submit)}</h3>{inner}</section>'
+
+    def button(self, text, path, **values):
+        """A button that posts to one of your own POST pages."""
+        hid = "".join(f'<input type="hidden" name="{esc(k)}" value="{esc(v)}">' for k, v in values.items())
+        return f'<form method="post" action="{esc(self.base + path)}">{hid}<button class="btn" type="submit">{esc(text)}</button></form>'
 
     def link(self, text, href):
         return f'<a class="btn" href="{esc(self.base + href if href.startswith("/") else href)}">{esc(text)}</a>'
@@ -271,47 +417,78 @@ class Ctx:
 
 
 CSS = """
-:root{--p:#2563eb;--g:#059669;--a:#d97706;--bg:#f8fafc;--fg:#0f172a;--mut:#64748b;--bd:#e2e8f0;--card:#fff;--err:#dc2626}
-*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--fg);font-size:17px;line-height:1.5}
-header{background:#fff;border-bottom:1px solid var(--bd);padding:12px 16px;display:flex;align-items:center;gap:12px;position:sticky;top:0;z-index:10}
-header h1{font-size:18px;margin:0;flex:1}header .who{color:var(--mut);font-size:14px}
-main{max-width:720px;margin:0 auto;padding:16px}h2{font-size:22px;margin:0 0 4px}.sub{color:var(--mut);margin:0 0 12px}
-.card{background:var(--card);border:1px solid var(--bd);border-radius:14px;padding:16px;margin:0 0 16px}
-.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:12px;margin:0 0 16px}
-.stat{background:#fff;border:1px solid var(--bd);border-radius:14px;padding:14px}.stat-v{font-size:24px;font-weight:700;font-variant-numeric:tabular-nums}.stat-l{color:var(--mut);font-size:14px}
-.tablewrap{overflow-x:auto}table{width:100%;border-collapse:collapse;font-size:16px}th{text-align:left;color:var(--mut);font-weight:600;font-size:14px;padding:8px 6px;border-bottom:1px solid var(--bd)}td{padding:10px 6px;border-bottom:1px solid var(--bd);vertical-align:top;font-variant-numeric:tabular-nums}
-.act{text-align:right}.field{margin:0 0 12px}.field label{display:block;font-weight:600;font-size:15px;margin:0 0 4px}.field.check{display:flex;align-items:center;gap:10px}.field.check label{margin:0}
-input,select,textarea{width:100%;font:inherit;padding:12px;border:1px solid var(--bd);border-radius:10px;background:#fff;min-height:48px}input[type=checkbox]{width:24px;height:24px;min-height:0}
-button,.btn{font:inherit;cursor:pointer;border-radius:10px;padding:12px 18px;min-height:48px;border:1px solid var(--bd);background:#fff;color:var(--fg);text-decoration:none;display:inline-flex;align-items:center;gap:8px}
-button.primary{background:var(--p);color:#fff;border-color:var(--p);width:100%;justify-content:center;font-weight:600}button.link{border:0;background:none;color:var(--err);padding:4px 8px;min-height:0}
-.notice{border-radius:10px;padding:12px 14px;margin:0 0 12px;border:1px solid var(--bd);background:#eff6ff}.notice.ok{background:#ecfdf5;border-color:#a7f3d0}.notice.warn{background:#fffbeb;border-color:#fde68a}.notice.err{background:#fef2f2;border-color:#fecaca}
-.empty{color:var(--mut)}.voicebar{display:flex;align-items:center;gap:10px;margin:0 0 12px;flex-wrap:wrap}.mic{border-color:var(--p);color:var(--p)}.mic.on{background:var(--err);color:#fff;border-color:var(--err)}.voicehint{color:var(--mut);font-size:14px}
-footer{color:var(--mut);font-size:13px;text-align:center;padding:24px 16px}
-@media(prefers-reduced-motion:no-preference){button{transition:background .15s,color .15s}}
+@font-face{font-family:"Brygada 1918";src:url(/static/fonts/brygada-latin.woff2) format("woff2");font-weight:400 700;font-display:swap}
+@font-face{font-family:"Brygada 1918";src:url(/static/fonts/brygada-latin-ext.woff2) format("woff2");font-weight:400 700;font-display:swap;unicode-range:U+0100-02BA,U+20A0-20AB,U+20AD-20C0}
+@font-face{font-family:"Onest";src:url(/static/fonts/onest-latin.woff2) format("woff2");font-weight:400 700;font-display:swap}
+@font-face{font-family:"Onest";src:url(/static/fonts/onest-latin-ext.woff2) format("woff2");font-weight:400 700;font-display:swap;unicode-range:U+0100-02BA,U+20A0-20AB,U+20AD-20C0}
+:root{--display:"Brygada 1918",ui-serif,Georgia,serif;--body:"Onest",ui-sans-serif,system-ui,sans-serif;--ink:#14302b;--soft:#4c635d;--line:#dbe5e1;--paper:#fff;--ground:#f6f9f8;
+--late:#a3231b;--late-bg:#fff0ed;--soon:#7c4a00;--soon-bg:#fff3d3;--ok:#1d6344;--ok-bg:#e6f6ed;--r:22px;--lift:0 1px 2px rgb(10 48 41/.05),0 14px 30px -22px rgb(10 48 41/.35)}
+*{box-sizing:border-box}html,body{overflow-x:clip}body{margin:0;font:400 17px/1.5 var(--body);background:var(--ground);color:var(--ink);-webkit-text-size-adjust:100%}
+h1,h2,h3{font-family:var(--display);font-weight:500;line-height:1.12;margin:0;text-wrap:balance;overflow-wrap:break-word;min-width:0}p{margin:0}
+:focus-visible{outline:3px solid var(--p);outline-offset:3px}[hidden]{display:none!important}.sr{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+.top{background:linear-gradient(180deg,var(--sky),var(--ground));padding:16px 20px 88px}.top-in,main,footer{max-width:760px;margin-inline:auto}
+.back{color:var(--ink);text-decoration:none;font-weight:500;display:inline-flex;align-items:center;gap:6px;min-height:44px}.back:hover{text-decoration:underline}.nav{display:flex;justify-content:space-between;align-items:center}.who{font-size:15px;font-weight:600;background:var(--paper);border-radius:99px;padding:4px 14px}
+.name{display:flex;gap:18px;align-items:center;margin-top:18px}.tile{flex:none;width:64px;height:64px;border-radius:20px;background:var(--p);color:var(--paper);display:grid;place-items:center;border:2px solid var(--ink)}
+h1{font-size:clamp(32px,7vw,46px)}.name p{color:var(--soft);margin-top:6px}
+main{max-width:800px;padding:0 20px 120px;margin-top:-56px;display:grid;gap:20px;grid-template-columns:minmax(0,1fr)}main>.head:first-child,main>.say:first-child{margin-top:12px}
+.head{margin-top:14px}.head h2{font-size:27px}.head p{color:var(--soft);margin-top:4px}.say{color:var(--soft)}h3{font-size:22px}
+.card,.hero,.listing .rows,.empty{background:var(--paper);border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--lift)}.card{padding:22px}.card h3{margin-bottom:14px}
+.hero{background:var(--p);border-color:var(--p-deep);color:var(--paper);padding:26px 28px}.hero-l{font-size:17px}.hero-v{font:500 clamp(44px,12vw,68px)/1.05 var(--display);font-variant-numeric:tabular-nums lining-nums;margin-top:4px;overflow-wrap:anywhere}.hero-s{margin-top:12px}
+.bar{height:12px;border-radius:99px;background:var(--wash);margin-top:16px;overflow:hidden}.bar i{display:block;height:100%;border-radius:99px;background:var(--p)}.hero .bar{background:rgb(255 255 255/.25)}.hero .bar i{background:var(--paper)}.prog p{margin-top:12px;color:var(--soft)}
+.stats{margin:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));background:var(--paper);border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--lift);overflow:clip}.stat{padding:18px 22px;box-shadow:-1px -1px 0 var(--line)}.stat dt{color:var(--soft);font-size:15px}.stat dd{margin:2px 0 0;font:500 28px/1.2 var(--display);font-variant-numeric:tabular-nums lining-nums;overflow-wrap:anywhere}
+.rows{list-style:none;margin:0;padding:0;overflow:clip}.rows li{display:flex;align-items:center;padding-left:18px}.rows li+li{border-top:1px solid var(--line)}.rows li:has(a:hover){background:var(--wash)}
+.rows a,.flat{flex:1;min-width:0;display:flex;align-items:center;gap:14px;padding:16px 20px 16px 0;color:inherit;text-decoration:none;min-height:72px}.rows form{margin-right:14px;display:flex}.what{flex:1;min-width:0;display:grid}.what strong{font-weight:600;overflow-wrap:anywhere}.what small{font-size:15px;color:var(--soft);overflow-wrap:anywhere}
+.right{display:grid;justify-items:end;gap:4px;font-variant-numeric:tabular-nums;text-align:right}.right b{font-weight:600}.due{font-size:14px;font-weight:600;border-radius:99px;padding:2px 10px;background:var(--ground);color:var(--soft);white-space:nowrap}.due.late{background:var(--late-bg);color:var(--late)}.due.soon{background:var(--soon-bg);color:var(--soon)}
+.tick{width:44px;height:44px;border:0;background:none;padding:6px;cursor:pointer;color:transparent;display:grid;place-items:center}.tick svg{width:32px;height:32px;padding:5px;border:2px solid var(--p);border-radius:50%}.tick:hover svg{background:var(--wash);color:var(--p)}.tick.on svg{background:var(--p);color:var(--paper)}.off .what strong{text-decoration:line-through;color:var(--soft)}
+.listing{display:grid;gap:14px}.over summary{cursor:pointer;font-weight:600;padding:12px 4px;min-height:44px}.alldone{font:500 24px var(--display);padding:26px;text-align:center;background:var(--ok-bg);color:var(--ok);border-radius:var(--r)}
+.empty{padding:40px 24px;display:grid;justify-items:center;gap:10px;text-align:center}.empty .tile{background:var(--wash);color:var(--p);border:0}.empty h3{margin-top:8px}.empty p{color:var(--soft);max-width:34ch}.empty .btn{margin-top:10px}
+.bars{list-style:none;margin:0;padding:0;display:grid;gap:14px}.bars li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px}.bars b{font-weight:600;font-variant-numeric:tabular-nums}.bars i{grid-column:1/-1;height:10px;border-radius:99px;background:var(--p)}
+table{width:100%;border-collapse:collapse}th{text-align:left;color:var(--soft);font-weight:500;font-size:15px;padding:0 10px 10px 0}td{padding:13px 10px 13px 0;border-top:1px solid var(--line);vertical-align:top}.num{text-align:right;font-variant-numeric:tabular-nums}.act{text-align:right}.act a{color:var(--p);font-weight:600;padding:8px 0 8px 8px}
+.btn{font:600 17px var(--body);cursor:pointer;border-radius:99px;padding:12px 22px;min-height:50px;border:1px solid var(--line);background:var(--paper);color:var(--ink);text-decoration:none;display:inline-flex;align-items:center;justify-content:center;gap:8px;transition:background-color .15s,transform .15s}.btn:hover{border-color:var(--p)}.btn:active{transform:translateY(1px)}.btn.primary{background:var(--p);border-color:var(--p);color:var(--paper)}.btn.primary:hover{background:var(--p-deep)}.btn.remove{color:var(--late);width:100%}.btn.remove:hover{border-color:var(--late)}
+.form{display:grid;gap:18px}.form .primary{width:100%;margin-top:4px}.field label,.field legend{display:block;font-weight:600;font-size:16px;margin-bottom:7px;padding:0}.field input:not([type=checkbox],[type=radio]),.field select,.field textarea,.find{width:100%;font:inherit;color:inherit;padding:12px 16px;border:1px solid #8ba39c;border-radius:14px;background:var(--paper);min-height:52px}.cash{position:relative;display:block}.cash i{position:absolute;left:16px;top:13px;font-style:normal;color:var(--soft)}.cash input{padding-left:38px!important}
+.field.check{display:flex;align-items:center;gap:12px;min-height:44px}.field.check label{margin:0}.field.check input{width:26px;height:26px;accent-color:var(--p)}fieldset{border:0;margin:0;padding:0;min-width:0}.chips div{display:flex;flex-wrap:wrap;gap:8px}.chips label{margin:0;font-weight:500;position:relative}.chips input{position:absolute;opacity:0;inset:0}.chips span{display:block;border:1px solid #8ba39c;border-radius:99px;padding:9px 18px;min-height:44px;cursor:pointer}.chips input:checked+span{background:var(--p);border-color:var(--p);color:var(--paper)}.chips input:focus-visible+span{outline:3px solid var(--p);outline-offset:3px}
+.voicebar{display:flex;align-items:center;gap:14px;flex-wrap:wrap;background:var(--wash);border-radius:18px;padding:12px}.mic.on{background:var(--late);border-color:var(--late);color:var(--paper)}.voicehint{font-size:15px;color:var(--soft);flex:1;min-width:150px}
+.notice{border-radius:16px;padding:14px 18px;background:var(--wash)}.notice.ok{background:var(--ok-bg);color:var(--ok);font-weight:600}.notice.warn{background:var(--soon-bg);color:var(--soon)}.notice.err{background:var(--late-bg);color:var(--late)}
+.addbar{position:fixed;inset:auto 0 0;display:flex;justify-content:center;gap:10px;padding:14px 20px calc(14px + env(safe-area-inset-bottom));background:linear-gradient(transparent,var(--ground) 45%);pointer-events:none;z-index:5}.addbar .btn{pointer-events:auto;min-width:min(100%,260px);min-height:56px;box-shadow:var(--lift)}
+dialog{border:0;border-radius:26px;padding:26px;width:min(520px,calc(100% - 24px));max-height:calc(100dvh - 24px);overflow:auto;color:inherit;background:var(--paper)}dialog::backdrop{background:rgb(12 42 37/.55)}.dtop{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:18px}.dtop h3{font-size:28px;margin:0}
+footer{color:var(--soft);font-size:15px;text-align:center;padding:0 20px 110px}
+@media(max-width:560px){table,tbody,tr,td{display:block}thead{display:none}tr{padding:12px 0;border-top:1px solid var(--line)}tr:first-child{border:0;padding-top:0}td,.num{border:0;padding:4px 0;display:flex;justify-content:space-between;gap:16px;text-align:right}td::before{content:attr(data-l);color:var(--soft);text-align:left}td.act::before{content:none}td.act{justify-content:flex-end}dialog{margin-bottom:12px}.hero{padding:22px}.name{align-items:flex-start}.tile{width:56px;height:56px}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
 """
 
 JS = """
 (function(){
-  function post(url, body){return fetch(url,{method:'POST',body:body}).then(r=>r.json())}
+  var main=document.querySelector('main'), first=null, bar=document.createElement('div'); bar.className='addbar';
+  document.querySelectorAll('.sheet').forEach(function(sh){
+    var d=document.createElement('dialog'), top=document.createElement('div'), x=document.createElement('button'), b=document.createElement('button'), h=sh.querySelector('h3');
+    d.setAttribute('aria-label',sh.dataset.sheet); top.className='dtop'; x.type=b.type='button'; x.className='btn'; x.textContent='Close'; b.className='btn primary'; b.textContent=sh.dataset.sheet;
+    top.append(h,x); d.append(top,sh.querySelector('form')); document.body.append(d); sh.remove(); bar.append(b); first=first||b;
+    b.onclick=function(){ d.showModal(); }; x.onclick=function(){ d.close(); }; d.onclick=function(e){ if(e.target===d) d.close(); };
+  });
+  if(first && !document.querySelector('.empty [data-open]')) document.body.append(bar);
+  document.querySelectorAll('[data-open]').forEach(function(b){ if(first){ b.hidden=false; b.textContent=first.textContent; b.onclick=function(){ first.click(); }; } });
+  document.querySelectorAll('[data-ask]').forEach(function(f){ f.addEventListener('submit',function(e){ if(!confirm(f.dataset.ask)) e.preventDefault(); }); });
+  document.querySelectorAll('[data-find]').forEach(function(i){ i.hidden=false; i.oninput=function(){ var q=i.value.toLowerCase(); i.parentNode.querySelectorAll('.rows li').forEach(function(li){ li.hidden=li.textContent.toLowerCase().indexOf(q)<0; }); }; });
+  if(location.search.indexOf('msg=')>0) history.replaceState(null,'',location.pathname);
+  if(!navigator.mediaDevices||!window.MediaRecorder) return;
   document.querySelectorAll('form[data-voice="1"]').forEach(function(form){
-    var btn=form.querySelector('[data-mic]'), hint=form.querySelector('[data-voicehint]'); if(!btn) return;
-    var rec=null, chunks=[];
+    var btn=form.querySelector('[data-mic]'), hint=form.querySelector('[data-voicehint]'); if(!btn) return; btn.parentNode.hidden=false;
+    var word=btn.querySelector('span'), rec=null, chunks=[];
     btn.addEventListener('click', async function(){
       if(rec && rec.state==='recording'){ rec.stop(); return; }
-      try{ var stream=await navigator.mediaDevices.getUserMedia({audio:true}); }catch(e){ hint.textContent='Microphone not allowed. Type instead.'; return; }
-      chunks=[]; rec=new MediaRecorder(stream); rec.ondataavailable=e=>chunks.push(e.data);
+      try{ var stream=await navigator.mediaDevices.getUserMedia({audio:true}); }catch(e){ hint.textContent='The microphone is not allowed. Type instead.'; return; }
+      chunks=[]; rec=new MediaRecorder(stream); rec.ondataavailable=function(e){ chunks.push(e.data); };
       rec.onstop=async function(){
-        stream.getTracks().forEach(t=>t.stop()); btn.classList.remove('on'); btn.lastChild.textContent=' Speak it'; hint.textContent='Listening done. Filling in…';
-        var fields=[]; form.querySelectorAll('[data-label]').forEach(function(el){ fields.push({name:el.name,label:el.dataset.label,type:el.dataset.type||el.tagName.toLowerCase()}); });
+        stream.getTracks().forEach(function(t){ t.stop(); }); btn.classList.remove('on'); word.textContent='Speak it'; hint.textContent='Filling in the form…';
+        var fields=[]; form.querySelectorAll('[data-label]').forEach(function(el){ fields.push({name:el.name||el.dataset.name,label:el.dataset.label,type:el.dataset.type||el.tagName.toLowerCase()}); });
         var fd=new FormData(); fd.append('audio', new Blob(chunks,{type:rec.mimeType||'audio/webm'}), 'entry.webm'); fd.append('fields', JSON.stringify(fields));
         try{
-          var r=await post('/elf/voice-fill', fd);
-          if(r.error){ hint.textContent=r.error; return; }
-          var filled=0; Object.keys(r.values||{}).forEach(function(k){ var el=form.querySelector('[name="'+k+'"]'); if(!el) return; if(el.type==='checkbox'){ el.checked=/^(1|true|yes)$/i.test(String(r.values[k])); } else { el.value=r.values[k]; } filled++; });
-          hint.textContent = r.transcript ? ('Heard: “'+r.transcript+'”. Check the fields, then press the button.') : 'Filled '+filled+' fields. Check them.';
+          var r=await (await fetch('/elf/voice-fill',{method:'POST',body:fd})).json(); if(r.error){ hint.textContent=r.error; return; }
+          Object.keys(r.values||{}).forEach(function(k){ var v=String(r.values[k]); form.querySelectorAll('[name="'+CSS.escape(k)+'"]').forEach(function(el){ if(el.type==='checkbox') el.checked=/^(1|true|yes)$/i.test(v); else if(el.type==='radio') el.checked=el.value.toLowerCase()===v.toLowerCase()||el.checked; else el.value=v; }); });
+          hint.textContent=r.transcript?'Heard: “'+r.transcript+'”. Check it, then save.':'Check the form, then save.';
         }catch(e){ hint.textContent='Could not fill the form. Type instead.'; }
       };
-      rec.start(); btn.classList.add('on'); btn.lastChild.textContent=' Stop'; hint.textContent='Listening… say the whole entry, then press Stop.';
+      rec.start(); btn.classList.add('on'); word.textContent='Stop'; hint.textContent='Listening. Press Stop when you are done.';
     });
   });
 })();
@@ -319,8 +496,10 @@ JS = """
 
 
 class App:
-    def __init__(self, title, description="", summary=None):
+    def __init__(self, title, description="", summary=None, icon="list", look="pine"):
         self.title, self.description = title, description
+        self.icon = icon if icon in ICONS else "list"
+        self.look = look if look in LOOKS else "pine"
         self.tables = {}
         self.routes = {}
         self.summary_fn = summary
@@ -347,19 +526,31 @@ class App:
         return fn
 
     def render(self, title, body, ctx):
-        msg = f'<div class="notice ok">{esc(ctx.message)}</div>' if ctx.message else ""
-        home = "/elf/home" if not ctx.base else "/"
-        return f"""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>{esc(title)}</title><style>{CSS}</style></head><body>
-<header><a href="{home}" class="btn" style="min-height:40px;padding:8px 12px" aria-label="Back to Elf">&larr; Elf</a><h1>{esc(self.title)}</h1><span class="who">{esc(OWNER)}</span></header>
-<main>{msg}{body}</main><footer>This app runs on its own computer with no internet access. Only {esc(OWNER)} and the family page can reach it.</footer>
+        msg = f'<div class="notice ok" role="status">{esc(ctx.message)}</div>' if ctx.message else ""
+        p, deep, wash, sky = LOOKS[self.look]
+        home = "/try" if ctx.base else "/"
+        who = OWNER.capitalize()
+        return f"""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="{sky}">
+<title>{esc(title)}</title><style>{CSS}:root{{--p:{p};--p-deep:{deep};--wash:{wash};--sky:{sky}}}</style></head><body>
+<header class="top"><div class="top-in"><div class="nav"><a class="back" href="{home}">Back to Elf</a><span class="who">{esc(who)}</span></div>
+<div class="name"><span class="tile">{icon(self.icon, 32)}</span><div><h1>{esc(self.title)}</h1>{f"<p>{esc(self.description)}</p>" if self.description else ""}</div></div></div></header>
+<main>{msg}{body}</main><footer>This app has its own computer, with no internet access.</footer>
 <script>{JS}</script></body></html>"""
+
+    def _edit_page(self, t, rid, ctx):
+        row = t.get(rid)
+        if not row:
+            return self.render("Not found", ctx.notice("That entry is gone.", "warn") + ctx.link("Back", "/"), ctx)
+        ctx.path = "/"
+        return self.render(self.title, ctx.section("<h3>Change this entry</h3>", ctx.form(t, submit="Save", values=row, _edit=rid))
+                           + ctx._post(t, "delete", rid, "Remove it", "btn remove", "Remove it", ask="Remove this entry?") + ctx.link("Cancel", "/"), ctx)
 
     # ---- request handling ----------------------------------------------
     def handle(self, method, raw_path, body, base=""):
         u = urllib.parse.urlparse(raw_path)
         query = urllib.parse.parse_qs(u.query)
         form = urllib.parse.parse_qs(body.decode("utf-8", "replace")) if body else {}
+        bools = form.pop("_bools", [])  # an unticked box sends nothing, so the form names its boxes
         form = {k: v[0] for k, v in form.items()}
         path = u.path
         if path == "/elf/summary":
@@ -372,23 +563,37 @@ class App:
                 return 200, "application/json", json.dumps({"reached_internet": True}).encode()
             except Exception as e:
                 return 200, "application/json", json.dumps({"reached_internet": False, "error": str(e)[:160]}).encode()
-        m = re.match(r"^/t/([a-z0-9_]+)/(add|delete|update)$", path)
+        m = re.match(r"^/t/([a-z0-9_]+)/edit$", path)
+        if m and method == "GET":
+            t, rid = self.tables.get(m.group(1)), query.get("id", ["0"])[0]
+            if t and rid.isdigit():
+                return 200, "text/html", self._edit_page(t, int(rid), Ctx(self, method, path, query, form, base)).encode()
+        m = re.match(r"^/t/([a-z0-9_]+)/(add|delete|update|toggle)$", path)
         if m and method == "POST":
             t = self.tables.get(m.group(1))
             if not t:
                 return 404, "text/plain", b"no such table"
+            nxt = form.get("_next", "/")
+            nxt = base + (nxt if re.match(r"^/(?!/)[A-Za-z0-9_/-]*$", nxt) else "/")
+            if m.group(2) == "toggle":
+                f, row = t.field(form.get("field", "")), t.get(int(form.get("id", "0")))
+                if f and row and f["type"] in ("bool", "date"):
+                    on = row[f["name"]]
+                    t.update(row["id"], **{f["name"]: (not on) if f["type"] == "bool" else ("" if on == today() else today())})
+                return self._redirect(nxt)
             if m.group(2) == "add":
                 t.add(**{k: v for k, v in form.items() if t.field(k)})
-                return self._redirect(base + form.get("_next", "/"), "Saved.")
+                return self._redirect(nxt, "Saved.")
             if m.group(2) == "delete":
                 t.delete(int(form.get("id", "0")))
-                return self._redirect(base + form.get("_next", "/"), "Removed.")
+                return self._redirect(nxt, "Removed.")
             if m.group(2) == "update":
-                t.update(int(form.get("id", "0")), **{k: v for k, v in form.items() if t.field(k)})
-                return self._redirect(base + form.get("_next", "/"), "Updated.")
+                vals = {f["name"]: "0" for f in t.fields if f["type"] == "bool" and f["name"] in bools}
+                t.update(int(form.get("id", "0")), **{**vals, **{k: v for k, v in form.items() if t.field(k)}})
+                return self._redirect(nxt, "Updated.")
         fn = self.routes.get((method, path)) or (self.routes.get(("GET", path)) if method == "GET" else None)
         if not fn:
-            return 404, "text/html", self.render("Not found", "<p>That page does not exist.</p>", Ctx(self, method, path, query, form, base)).encode()
+            return 404, "text/html", self.render("Not found", '<div class="notice warn">That page does not exist.</div>', Ctx(self, method, path, query, form, base)).encode()
         ctx = Ctx(self, method, path, query, form, base)
         out = fn(ctx)
         if isinstance(out, tuple) and out and out[0] == "redirect":
@@ -418,7 +623,9 @@ class App:
                 if code == 303:
                     self.send_response(303)
                     self.send_header("location", ctype)
+                    self.send_header("content-length", str(len(ctype.encode())))
                     self.end_headers()
+                    self.wfile.write(ctype.encode())  # the hub reads where to go from the body
                     return
                 self.send_response(code)
                 self.send_header("content-type", ctype + ("; charset=utf-8" if ctype.startswith("text/") else ""))
@@ -446,4 +653,4 @@ class _Conn:
         self.c.close()
 
 
-__all__ = ["App", "Table", "Ctx", "money", "today", "parse_date", "days_until", "esc", "CURRENCY", "OWNER"]
+__all__ = ["App", "Table", "Ctx", "money", "today", "parse_date", "days_until", "nice_date", "due_words", "esc", "CURRENCY", "OWNER"]

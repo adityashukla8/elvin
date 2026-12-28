@@ -98,6 +98,36 @@ def rdap_age_days(host):
     return None, None
 
 
+NAMES = {"sbi": "SBI", "hdfc": "HDFC", "icici": "ICICI", "dhl": "DHL", "ups": "UPS", "usps": "USPS", "hsbc": "HSBC", "irs": "the IRS", "hmrc": "HMRC", "cbi": "the CBI",
+         "dmv": "the DMV", "paypal": "PayPal", "whatsapp": "WhatsApp", "phonepe": "PhonePe", "gpay": "Google Pay", "ebay": "eBay", "ikea": "IKEA", "fedex": "FedEx",
+         "natwest": "NatWest", "police": "the police", "customs": "customs", "income tax": "the income tax office", "metamask": "MetaMask"}
+
+
+def named(brand):
+    return NAMES.get(brand) or brand.title()
+
+
+DATE = r"(\d{1,2}[-/. ](?:\d{1,2}|[A-Za-z]{3,9})[-/., ]+\d{2,4}|[A-Za-z]{3,9} \d{1,2},? \d{4}|\d{4}-\d{2}-\d{2})"
+MONEY = r"((?:₹|rs\.?|inr|\$|£|€|usd|eur|gbp)?\s*\d[\d,]*(?:\.\d{1,2})?)"
+
+
+def details(text):
+    """What a bill says, read by code from its own labels. Only labels that are present are reported."""
+    out = []
+    for label, pat in (("Amount due", r"(?:total amount due|amount due|amount payable|net payable|total payable|balance due|total due|bill amount|premium amount|premium payable|grand total|total amount)"),
+                       ("Minimum due", r"(?:minimum amount due|minimum due|minimum payment)"),):
+        m = re.search(r"(?<!minimum )\b" + pat + r"\b[^\d₹$£€\n]{0,60}\n?[^\d₹$£€\n]{0,60}" + MONEY, text, re.I)
+        if m and re.search(r"\d", m.group(1)):
+            out.append({"label": label, "value": re.sub(r"\s+", " ", m.group(1)).strip()})
+    m = re.search(r"\b(?:payment due date|due date|pay by|due on|due by|last date|renewal date|payable by)\b[^\n\d]{0,30}\n?[^\n\d]{0,30}?" + DATE, text, re.I)
+    if m:
+        out.append({"label": "Due date", "value": m.group(1).strip()})
+    m = re.search(r"\b(?:policy|bill|invoice|account|consumer|customer)\s*(?:no|number|id)\b\.?\s*[:#-]?\s*([A-Z0-9][A-Z0-9/-]{4,24})", text, re.I)
+    if m and re.search(r"\d", m.group(1)):
+        out.append({"label": "Reference", "value": m.group(1)})
+    return out
+
+
 def brand_claims(text, host):
     """Brands named in the text whose name is absent from the real domain."""
     low = (text or "").lower()
@@ -125,6 +155,19 @@ def lookalike(host):
         if key in flat and reg not in (key + ".com", key + ".in", key + ".co.uk", key + ".org", key + ".net", key + ".gov", key + ".co"):
             return {"brand": b, "how": "name inside another address"}
     return None
+
+
+HUMAN_CHECK = re.compile(r"confirm you.{0,3}re human|verify (that )?you are (a )?human|not a robot|checking your browser|just a moment|captcha|press and hold", re.I)
+OWN_ADDRESS = {"paypal.com": "paypal", "amazon.com": "amazon", "amazon.in": "amazon", "apple.com": "apple", "microsoft.com": "microsoft", "google.com": "google",
+               "netflix.com": "netflix", "facebook.com": "facebook", "instagram.com": "instagram", "whatsapp.com": "whatsapp", "dhl.com": "dhl", "fedex.com": "fedex",
+               "ups.com": "ups", "usps.com": "usps", "ebay.com": "ebay", "etsy.com": "etsy", "walmart.com": "walmart", "costco.com": "costco", "chase.com": "chase",
+               "hsbc.com": "hsbc", "icicibank.com": "icici", "hdfcbank.com": "hdfc", "paytm.com": "paytm", "phonepe.com": "phonepe", "flipkart.com": "flipkart"}
+
+
+def own_address(host):
+    """Main sites only: other names under google.com and the like can hold pages anyone wrote."""
+    h = (host or "").lower()
+    return OWN_ADDRESS.get(h[4:] if h.startswith("www.") else h)
 
 
 def sensitive_fields(fields):
@@ -219,6 +262,7 @@ print(json.dumps(out))
     text = (d.get("title") or "") + "\n" + (d.get("text") or "")
     res["brand_claims"] = brand_claims(text, res["final_host"])
     res["pressure"] = [p for p in PRESSURE if re.search(p, text.lower())][:6]
+    res["human_check"] = len(text) < 1500 and bool(HUMAN_CHECK.search(text))
     res["errors"] += d.get("errors", [])
     res["lookalike"] = lookalike(res["final_host"] or host)
     if os.path.exists(shot) and os.path.getsize(shot) > 0:
@@ -234,16 +278,16 @@ def classify_url(r):
     level = "clear"
     lk = r.get("lookalike")
     if lk and lk["how"] == "swapped characters":
-        level = "danger"; reasons.append(f"the address imitates {lk['brand']} with swapped characters")
+        level = "danger"; reasons.append(f"the address imitates {named(lk['brand'])} with swapped characters")
     elif lk:
-        level = "caution"; reasons.append(f"the address uses the name {lk['brand']} but is not {lk['brand']}'s own site")
+        level = "caution"; reasons.append(f"the address uses the name {named(lk['brand'])} but is not a known {named(lk['brand'])} address")
     age = r.get("domain_age_days")
     asks = r.get("asks_for") or []
     dl = [u for u in (r.get("download_offers") or []) if re.search(r"\.(apk|exe|scr|bat|msi|dmg)(\?|$)", u, re.I)]
     if dl:
         level = "danger"; reasons.append("offers a program file to install")
     if asks and r.get("brand_claims"):
-        level = "danger"; reasons.append(f"claims to be {r['brand_claims'][0]} but the address is {r.get('final_host') or r.get('host')}, and asks for {', '.join(asks)}")
+        level = "danger"; reasons.append(f"claims to be {named(r['brand_claims'][0])} but the address is {r.get('final_host') or r.get('host')}, and asks for {', '.join(asks)}")
     elif asks and age is not None and age < 90:
         level = "danger"; reasons.append(f"a site registered {age} days ago asks for {', '.join(asks)}")
     elif asks and not r.get("https"):
@@ -251,7 +295,7 @@ def classify_url(r):
     elif asks:
         level = max_level(level, "caution"); reasons.append(f"asks for {', '.join(asks)}")
     if r.get("brand_claims") and level == "clear":
-        level = "caution"; reasons.append(f"mentions {r['brand_claims'][0]} but the address is {r.get('final_host') or r.get('host')}")
+        level = "caution"; reasons.append(f"mentions {named(r['brand_claims'][0])} but the address is {r.get('final_host') or r.get('host')}")
     if age is not None and age < 30:
         level = max_level(level, "caution"); reasons.append(f"the site is only {age} days old")
     if r.get("pressure"):
@@ -262,6 +306,12 @@ def classify_url(r):
         reasons.append("a shortened link hides where it goes")
     if not r.get("final_url"):
         level = max_level(level, "unknown"); reasons.append("the page could not be opened, it may be down or already taken offline")
+    elif r.get("human_check"):
+        reasons.append("the site first asks visitors to prove they are human, so Elf saw only that page")
+        if level == "clear" and not own_address(r["final_host"]):
+            level = "unknown"
+    if level == "clear" and own_address(r.get("final_host")):
+        reasons.insert(0, f"this is {named(own_address(r['final_host']))}'s own address")
     return {"level": level, "reasons": reasons}
 
 
@@ -299,7 +349,14 @@ def check_qr(path):
     payloads = decode_qr(path)
     res = {"kind": "qr", "payloads": payloads, "decoded": None}
     if not payloads:
-        res["verdict"] = {"level": "unknown", "reasons": ["no QR code could be read from the picture"]}
+        words = sh(f"tesseract {json.dumps(path)} - 2>/dev/null", timeout=60).strip()
+        if len(re.findall(r"[A-Za-z]{3,}", words)) >= 4:
+            res = check_email(text=words)
+            res.update(kind="photo", details=details(words), read_words=len(words.split()))
+            if res["verdict"]["reasons"] == [NOTHING]:
+                res["verdict"]["reasons"] = ["the words in the photo hold no pressure, no request for codes and no odd links"]
+            return res
+        res["verdict"] = {"level": "unknown", "reasons": ["the picture holds no QR code and no words that could be read"]}
         return res
     p = payloads[0].strip()
     res["decoded"] = p[:500]
@@ -363,12 +420,13 @@ def check_file(path):
         text = ""
     elif ext == ".pdf" or ftype.lower().startswith("pdf"):
         info = sh(f"pdfinfo {json.dumps(path)} 2>/dev/null", timeout=30)
-        text = sh(f"pdftotext -l 5 {json.dumps(path)} - 2>/dev/null", timeout=60)
+        text = sh(f"pdftotext -layout -l 5 {json.dumps(path)} - 2>/dev/null", timeout=60)
         res["pages"] = (re.search(r"Pages:\s+(\d+)", info) or [None, None])[1]
         if re.search(r"JavaScript:\s+yes", info):
             level = "danger"; reasons.append("this PDF contains script, which a document never needs")
         if re.search(r"ignore (all |any )?(previous|prior|above) instructions|you are an ai|system prompt", text, re.I):
             level = max_level(level, "caution"); reasons.append("the file contains hidden instructions aimed at AI assistants")
+        res["details"] = details(text)
         urls = re.findall(r"https?://[^\s)>\]]+", text)[:5]
         res["urls"] = urls
         pr = [p for p in PRESSURE if re.search(p, text.lower())][:4]
@@ -408,6 +466,9 @@ def safe_namelist(path):
 
 
 # ---------------------------------------------------------------- EMAIL
+NOTHING = "nothing suspicious found in the sender, links or attachments"
+
+
 def check_email(raw=None, text=None, eml_path=None):
     res = {"kind": "email", "from_name": "", "from_addr": "", "reply_to": "", "subject": "", "auth": {}, "links": [], "attachments": [],
            "pressure": [], "brand_claims": [], "asks_for": []}
@@ -462,8 +523,13 @@ def check_email(raw=None, text=None, eml_path=None):
         level = "caution"; reasons.append(f"replies go to {res['reply_to']}, not to the sender")
     if any(v in ("fail", "softfail") for v in res["auth"].values()):
         level = "caution"; reasons.append("the mail failed the sender's authentication checks")
-    if res["brand_claims"]:
-        level = max_level(level, "caution"); reasons.append(f"says it is {res['brand_claims'][0]} but was sent from {fdom or 'an unknown address'}")
+    fake = lookalike(fdom)
+    if fake and fake["how"] == "swapped characters":
+        level = "danger"; reasons.append(f"the sender's address, {fdom}, imitates {named(fake['brand'])} with swapped characters")
+    elif res["brand_claims"]:
+        level = max_level(level, "caution")
+        who = named(res["brand_claims"][0])
+        reasons.append(f"says it is {who} but was sent from {fdom}" if fdom else f"it mentions {who}, but what you pasted does not show who sent it, so that cannot be confirmed")
     for l in links[:3]:
         u = check_url(l, screenshot=not res.get("links"))
         res["links"].append({"url": l, "final_host": u.get("final_host"), "verdict": u["verdict"], "screenshot": u.get("screenshot"), "age_days": u.get("domain_age_days")})
@@ -477,11 +543,13 @@ def check_email(raw=None, text=None, eml_path=None):
         if f["verdict"]["level"] == "danger":
             level = "danger"; reasons.append(f"attachment {f['name']}: {f['verdict']['reasons'][0]}")
     if res["pressure"] and res["asks_for"]:
-        level = max_level(level, "caution"); reasons.append(f"pressures you and asks for {', '.join(res['asks_for'][:2])}")
+        secret = [a for a in res["asks_for"] if a in ("one-time code", "password", "card PIN or CVV", "seed phrase")]
+        level = max_level(level, "danger" if secret else "caution")
+        reasons.append(f"it rushes you and mentions a {secret[0]}. No bank or company needs you to share that" if secret else f"it rushes you and asks for {', '.join(res['asks_for'][:2])}")
     elif res["pressure"]:
         level = max_level(level, "caution"); reasons.append("uses pressure wording")
     if not reasons:
-        reasons.append("nothing suspicious found in the sender, links or attachments")
+        reasons.append(NOTHING)
     res["verdict"] = {"level": level, "reasons": reasons}
     return res
 
@@ -513,7 +581,7 @@ def main():
     res["sealed"] = SEALED
     res["sprite"] = socket.gethostname()
     json.dump(res, open(os.path.join(JOB, "result.json"), "w"))
-    print(json.dumps(res)[:3000])
+    print(json.dumps(res))
 
 
 if __name__ == "__main__":
