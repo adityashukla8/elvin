@@ -96,7 +96,3 @@ Measured on our own accounts in December 2026.
 3. `python3 ops/setup.py`
 4. Add `https://<your hub url>/auth/callback` under Redirects in your WorkOS application.
 5. `python3 -m unittest discover -s tests`
-
-## License
-
-MIT
