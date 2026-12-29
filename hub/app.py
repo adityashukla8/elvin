@@ -1496,7 +1496,7 @@ def read_pass(token):
 
 def open_frame(request, kind, ref, member, title, back):
     base = f"{PUBLIC_URL or str(request.base_url).rstrip('/')}/x/{app_pass(kind, ref, member)}/"
-    r = render("frame.html", request, src=base, title=title, back=back, sandbox=openpage.SANDBOX, allow=openpage.ALLOW, sample=member.startswith("v-"), bare="bare" in request.query_params)
+    r = render("frame.html", request, src=base, title=title, back=back, sandbox=openpage.SANDBOX, allow=openpage.ALLOW, sample=member.startswith("v-"))
     # the frame may show this one app and nothing else, so the page inside cannot send itself elsewhere
     r.headers["Content-Security-Policy"] = f"default-src 'none'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self'; frame-src {base}; base-uri 'none'; form-action 'none'; frame-ancestors 'self'"
     r.headers["Referrer-Policy"] = "no-referrer"
