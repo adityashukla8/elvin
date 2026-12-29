@@ -1,8 +1,8 @@
 {% extends "base.html" %}{% block title %}{{ app.title }} · Elvin{% endblock %}{% block body %}
 <a class="tohome" href="/try"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg>Back to your apps</a>
 <section class="card"><h1>{{ app.title }}</h1><p class="sub">{{ app.description }}</p>
-{% if note %}<p role="status" class="flash {{ note[0] }}">{{ note[1] }}</p>{% endif %}<div class="row"><a class="btn primary" href="/a/{{ app.slug }}/">Open the app</a><a class="btn" href="/apps/{{ app.slug }}/breakout">Try to break out of it</a></div></section>
-<section class="card"><h2>Change something</h2>
+{% if note %}<p role="status" class="flash {{ note[0] }}">{{ note[1] }}</p>{% endif %}<div class="row"><a class="btn primary" href="/a/{{ app.slug }}/">Open the app</a></div></section>
+<section class="card"><h2>Update this app</h2>
 <form method="post" action="/apps/{{ app.slug }}/change" class="heyform"><label for="chg">Say what should be different</label><textarea id="chg" name="text" rows="2" placeholder="Make the text bigger and add who paid"></textarea>
 <div class="row"><button type="button" class="btn mic" id="mic" data-target="chg"><span>Speak</span></button><button class="btn primary" type="submit">Try it on a copy</button></div></form>
 {% if changes %}<ul class="list">{% for c in changes %}<li><a href="/apps/{{ app.slug }}/change/{{ c.id }}"><span class="pill {{ 'clear' if c.status=='kept' else ('caution' if c.status in ('ready','building') else 'unknown') }}">{{ c.status }}</span> {{ c.request[:80] }} <span class="muted">{{ c.created[:16].replace('T',' ') }}</span></a></li>{% endfor %}</ul>{% endif %}</section>
@@ -20,7 +20,6 @@
 <li>Labels the host sees: {{ facts.labels|join(', ') }}.</li>
 {% if facts.spend %}<li>Spending: the host stops it at {{ facts.spend }} a month.</li>{% endif %}
 </ul>
-<p>Do not take our word for it. Elvin can hand a copy of this app to hostile code and show you what gets out.</p><div class="row"><a class="btn" href="/apps/{{ app.slug }}/breakout">Run the break-out test</a></div>
 <p class="muted">The card is built from the host's own settings, not from a description.</p></section>
 <section class="card"><h2>Delete this app</h2><p>The app, everything saved in it and its computer are removed. This cannot be undone.</p><form method="post" action="/apps/{{ app.slug }}/delete"><label class="tick"><input type="checkbox" name="sure" value="yes" required> Yes, delete {{ app.title }} and its data</label><div class="row"><button class="btn danger" type="submit">Delete</button></div></form></section>
 {% if me.admin %}<section class="card"><h2>Hand it on</h2><form method="post" action="/apps/{{ app.slug }}/handon" class="row"><label for="to">Give a copy, without the data, to</label><select id="to" name="to">{% for k, m in MEMBERS.items() %}<option value="{{ k }}">{{ m.name }}</option>{% endfor %}</select><button class="btn" type="submit">Copy</button></form></section>{% endif %}

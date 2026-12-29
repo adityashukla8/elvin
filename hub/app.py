@@ -421,7 +421,7 @@ def talk(request, member, guest, text, history, turn=""):
         else:
             ch = next((x for x in (facts.get("their_apps") or []) if l == "change:" + x["slug"]), None)
             if ch:
-                links.append({"label": "Change " + ch["title"], "href": f"/apps/{ch['slug']}/card"})
+                links.append({"label": "Update " + ch["title"], "href": f"/apps/{ch['slug']}/card"})
     fact = re.sub(r"\s+", " ", str(d.get("remember") or "")).strip()[:200]
     if fact and not guest:
         p = profile(member)
@@ -1804,7 +1804,7 @@ def breakout_start(request: Request, slug: str):
         if sum(x["step"] not in ("done", "failed") for x in ATTACKS.values()) >= 2:
             return JSONResponse({"error": "Two other tests are running. Try again in half a minute."}, status_code=429)
         if not spend("breakout-" + (guest_key(request) if guest else member), 1, 3 if guest else 40) or guest and not spend("breakout-guests", 1, 60):
-            return JSONResponse({"error": "That is enough break-out tests for today. They start again tomorrow."}, status_code=429)
+            return JSONResponse({"error": "That is enough security tests for today. They start again tomorrow."}, status_code=429)
         st = ATTACKS[slug] = {"step": "copy"}
     with db() as c:
         other = c.execute("SELECT sprite FROM apps WHERE slug!=? ORDER BY owner=?, created LIMIT 1", (slug, a["owner"])).fetchone()
@@ -2065,7 +2065,7 @@ def handon(request: Request, slug: str, to: str = Form("guest")):
 
 # ------------------------------------------------------------------ board (admin)
 KIND_WORDS = {"url": "link", "email": "email", "file": "file", "qr": "QR code", "photo": "picture", "apk": "phone app", "offer": "money offer", "text": "message"}
-EVENT_WORDS = {"make": "made an app", "breakout": "ran the break-out test on an app", "make_failed": "asked for an app that could not be built", "make_stopped": "stopped an app before it was finished", "change_stopped": "stopped a change before it was finished", "check": "checked something", "offer": "checked a money offer", "signin": "signed in", "change_ready": "tried a change on a copy",
+EVENT_WORDS = {"make": "made an app", "breakout": "ran the security test on an app", "make_failed": "asked for an app that could not be built", "make_stopped": "stopped an app before it was finished", "change_stopped": "stopped a change before it was finished", "check": "checked something", "offer": "checked a money offer", "signin": "signed in", "change_ready": "tried a change on a copy",
                "change_kept": "kept a change", "change_rejected": "turned down a change", "change_failed": "asked for a change that did not work", "undo": "undid a change", "restore": "went back to last night’s copy", "handon": "gave a copy of an app",
                "delete": "deleted an app", "alert": "was sent something dangerous, and the admin was told"}
 

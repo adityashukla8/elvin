@@ -1,11 +1,11 @@
-{% extends "base.html" %}{% block title %}Break-out test · {{ app.title }}{% endblock %}
+{% extends "base.html" %}{% block title %}Security Test · {{ app.title }}{% endblock %}
 {% block head %}<link rel="stylesheet" href="/static/breakout.css?v={{ asset_v }}">{% endblock %}
 {% block body_outer %}<main class="b-page" id="main"><div id="brk" data-slug="{{ app.slug }}" data-title="{{ app.title }}">
-<a class="tohome" href="/apps/{{ app.slug }}/card"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg>Back to {{ app.title }}</a>
+<a class="tohome" href="/try"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg>Back to your apps</a>
 <div class="b-head"><div><h1>What if this app turned on you?</h1><p>Elvin copies {{ app.title }}, plants a made-up secret in the copy and hands it to hostile code. Then you watch what gets out. Your real app is only read.</p></div>
 <button class="btn primary" id="b-go" type="button">Start the attack</button></div>
 <p class="flash bad" id="b-bad" role="alert" hidden></p>
-<section class="b-stage" id="b-stage" data-step="idle" aria-label="Break-out test">
+<section class="b-stage" id="b-stage" data-step="idle" aria-label="Security Test">
 <div class="b-box"><p class="b-name" id="b-name">Nothing copied yet</p>
 <div class="b-screen">{% if cover %}<img src="/shot/{{ cover }}" alt="" width="430" height="430">{% else %}<span class="b-initial" aria-hidden="true">{{ app.title[:1] }}</span>{% endif %}<p class="b-gone" aria-hidden="true">Wiped</p></div>
 <p class="b-secret"><span>Planted secret, made up</span><b>{{ secret }}</b></p>

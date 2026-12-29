@@ -12,7 +12,7 @@
 </section>
 <section class="board" id="board" aria-label="Result" tabindex="-1">
 <div class="tohome-row" id="back"{% if not start %} hidden{% endif %}><button type="button" class="tohome" id="tohome"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg>Back to ideas and your apps</button></div>
-<div class="blank" id="blank"{% if start %} hidden{% endif %}>{% if apps %}<h2 id="apps">Your apps</h2><ul class="library">{% for a in apps %}<li><a class="open" href="/a/{{ a.slug }}/"><span class="pic{% if not a.cover %} none{% endif %}">{% if a.cover %}<img src="/shot/{{ a.cover }}" alt="" loading="lazy" width="430" height="430">{% else %}<span aria-hidden="true">{{ a.title[:1] }}</span>{% endif %}</span><span class="name">{{ a.title }}</span></a><a class="edit" href="/apps/{{ a.slug }}/card">Change<span class="vh"> {{ a.title }}</span></a></li>{% endfor %}</ul>{% endif %}
+<div class="blank" id="blank"{% if start %} hidden{% endif %}>{% if apps %}<h2 id="apps">Your apps</h2><ul class="library">{% for a in apps %}<li><a class="open" href="/a/{{ a.slug }}/"><span class="pic{% if not a.cover %} none{% endif %}">{% if a.cover %}<img src="/shot/{{ a.cover }}" alt="" loading="lazy" width="430" height="430">{% else %}<span aria-hidden="true">{{ a.title[:1] }}</span>{% endif %}</span><span class="name">{{ a.title }}</span></a><div class="tools"><a class="edit" href="/apps/{{ a.slug }}/card">Update<span class="vh"> {{ a.title }}</span></a><a class="edit" href="/apps/{{ a.slug }}/breakout">Security Test<span class="vh"> for {{ a.title }}</span></a></div></li>{% endfor %}</ul>{% endif %}
 <h2>What do you need?</h2>
 <p>Pick an idea and it goes into the message box. Change it if you like, then press Send.</p>
 <ul class="starts" id="starts">
