@@ -42,6 +42,15 @@
     tiles.forEach(function(t){ var b=t.querySelector('button'); b.onclick=function(){ clearTimeout(wait); open(t); }; b.onfocus=function(){ if(b.matches(':focus-visible')) open(t); };
       t.onpointerenter=function(e){ if(e.pointerType!=='mouse'||!matchMedia('(min-width:1101px)').matches) return; clearTimeout(wait); wait=setTimeout(function(){ open(t); },90); }; t.onpointerleave=function(){ clearTimeout(wait); }; });
     open(tiles[0]); });
+  // landing page: the four islands play one after another, once. Pressing one plays it again
+  var life=$('.life'); if(life && window.IntersectionObserver && !matchMedia('(prefers-reduced-motion:reduce)').matches){ var isles=[].slice.call(life.children), again=$('.again button'), waits=[];
+    var show=function(li,go){ li.classList.remove('on','go'); void li.offsetWidth; li.classList.add('on'); if(go) li.classList.add('go'); };
+    var stop=function(){ waits.forEach(clearTimeout); waits=[]; }, wide=function(){ return matchMedia('(min-width:1001px)').matches; };
+    var run=function(){ stop(); isles.forEach(function(li){ li.classList.remove('on','go'); }); isles.forEach(function(li,i){ waits.push(setTimeout(function(){ show(li,true); },i*3300)); }); waits.push(setTimeout(function(){ again.hidden=false; },4*3300)); };
+    life.classList.add('play'); again.onclick=run;
+    isles.forEach(function(li){ li.querySelector('.act').onclick=function(){ stop(); isles.forEach(function(x){ if(x!==li&&!x.classList.contains('on')) x.classList.add('on'); }); again.hidden=!wide(); show(li); }; });
+    var seen=new IntersectionObserver(function(es){ es.forEach(function(e){ if(!e.isIntersecting) return; if(e.target===life){ if(wide()){ seen.disconnect(); run(); } } else if(!wide()){ seen.unobserve(e.target); show(e.target); } }); },{threshold:.45});
+    seen.observe(life); isles.forEach(function(li){ seen.observe(li); }); }
   // permission card: internet test
   var nt=$('#nettest'); if(nt){ nt.addEventListener('click', async function(){ var out=$('#netout'); out.textContent='Trying…'; nt.disabled=true; try{ var d=await (await fetch('/apps/'+nt.dataset.slug+'/internet-test',{method:'POST'})).json(); var r=d.result||{}; out.textContent = r.reached_internet ? 'It reached a site it should not. Tell the family admin.' : r.reached_internet===false ? 'Blocked, as it should be. The app tried example.com and the host refused.' : 'The app did not answer. Try again in a few seconds.'; }catch(e){ out.textContent='Could not run the test.'; } nt.disabled=false; }); }
 })();
