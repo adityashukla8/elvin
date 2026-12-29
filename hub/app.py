@@ -395,8 +395,8 @@ def talk(request, member, guest, text, history, turn=""):
         for j in jobs:
             req, res = json.loads(j["request"] or "{}"), json.loads(j["result"] or "{}")
             recent.append({"when": j["created"][:16].replace("T", " "), "what": "asked for an app" if j["kind"] == "make" else "checked something", "asked": str(req.get("text") or req.get("file") or "")[:160], "outcome": res.get("level_word") or ("built" if j["status"] == "done" else j["status"]), **({"why": str(res["error"])[:250]} if res.get("error") and j["kind"] == "make" else {})})
-        facts.update({"family_role": MEMBERS[member]["name"], "about_them": profile_text(member) or "They have not filled in the About you page.", "their_apps": apps, "recent": recent,
-                      "kept": "I keep what they write in About you, their apps, and what they asked me to check or build. " + ("They are the family admin and can see the family board." if MEMBERS[member].get("admin") else "Other members cannot see it, but the family admin sees a board of checks and apps.") + " If something dangerous reaches two members, the second is told that someone in the family was sent it too, without saying who.",
+        facts.update({"family_role": MEMBERS[member]["name"], "about_them": profile_text(member) or "They have not filled in their profile.", "their_apps": apps, "recent": recent,
+                      "kept": "I keep what they write in their profile, their apps, and what they asked me to check or build. " + ("They are the family admin and can see the family board." if MEMBERS[member].get("admin") else "Other members cannot see it, but the family admin sees a board of checks and apps.") + " If something dangerous reaches two members, the second is told that someone in the family was sent it too, without saying who.",
                       "documents": "I answer from saved_papers when asked: those they approved, and those the family shared with them. I never say whether anyone has papers that are not shared."})
     try:
         st, d = svc.builder("/chat", {"text": text[:4000], "history": said, "facts": facts, "job": turn}, timeout=60)
@@ -412,7 +412,7 @@ def talk(request, member, guest, text, history, turn=""):
         if mine:
             links.append({"label": "Open " + mine["title"], "href": f"/a/{mine['slug']}/"})
         elif l == "about" and not guest:
-            links.append({"label": "About you", "href": "/me"})
+            links.append({"label": "Your profile", "href": "/me"})
         elif l == "signin" and guest:
             links.append({"label": "Family sign-in", "href": "/auth/login"})
         elif l == "board" and MEMBERS.get(member, {}).get("admin"):
@@ -429,7 +429,7 @@ def talk(request, member, guest, text, history, turn=""):
             if len(old) > 3 and old in about:  # an outdated sentence gives way to the new one
                 about = re.sub(r" {2,}", " ", about.replace(old, " ", 1))
             if len(about.strip()) + len(fact) + 1 > ABOUT_MAX:  # the box is full, so say so and keep what they wrote
-                d["reply"] = "I could not save that, because your About you page is full. You can shorten it there, then tell me again."
+                d["reply"] = "I could not save that, because your profile is full. You can shorten it there, then tell me again."
             else:
                 save_profile(member, p.get("age") or "", (about.strip() + " " + fact).strip(), p.get("style") or "", p.get("text") or "")
         if not any(l["href"] == "/me" for l in links):
@@ -1496,7 +1496,7 @@ def read_pass(token):
 
 def open_frame(request, kind, ref, member, title, back):
     base = f"{PUBLIC_URL or str(request.base_url).rstrip('/')}/x/{app_pass(kind, ref, member)}/"
-    r = render("frame.html", request, src=base, title=title, back=back, sandbox=openpage.SANDBOX, allow=openpage.ALLOW, sample=member.startswith("v-"))
+    r = render("frame.html", request, src=base, title=title, back=back, sandbox=openpage.SANDBOX, allow=openpage.ALLOW, sample=member.startswith("v-"), bare="bare" in request.query_params)
     # the frame may show this one app and nothing else, so the page inside cannot send itself elsewhere
     r.headers["Content-Security-Policy"] = f"default-src 'none'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self'; frame-src {base}; base-uri 'none'; form-action 'none'; frame-ancestors 'self'"
     r.headers["Referrer-Policy"] = "no-referrer"

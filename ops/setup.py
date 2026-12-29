@@ -28,7 +28,7 @@ for _m in ("dad", "mum", "son"):
 
 def read(rel):
     raw = open(os.path.join(ROOT, rel), "rb").read()
-    return raw if rel.endswith((".woff2", ".webp", ".png", ".js", ".css", ".json")) else raw.decode()
+    return raw if rel.endswith((".woff2", ".webp", ".png", ".js", ".css", ".json", ".mp3")) else raw.decode()
 
 
 KIT = ["kit.py", "serve.py", "openpage.py", "elvin.js", "testdata.json"] + ["lib/" + n for n in sorted(os.listdir(os.path.join(ROOT, "kit/lib")))]

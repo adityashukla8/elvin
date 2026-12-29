@@ -1,5 +1,5 @@
-{% extends "base.html" %}{% block title %}About you{% endblock %}{% block body %}
-<section class="card"><h1>About you</h1><p class="sub">Elvin uses this to decide how your apps look and speak. All of it is optional.</p>
+{% extends "base.html" %}{% block title %}Your profile{% endblock %}{% block body %}
+<section class="card"><h1>Your profile</h1><p class="sub">Elvin uses this to decide how your apps look and speak. All of it is optional.</p>
 <form method="post" action="/me" class="about" data-live="Saved. It applies to the next app you ask for, and to changes.">
 <label for="age">Your age</label><select id="age" name="age">{% for k, v in ages.items() %}<option value="{{ k }}"{% if (p.age or '') == k %} selected{% endif %}>{{ v }}</option>{% endfor %}</select>
 <label for="about">What should Elvin know about you?</label><textarea id="about" name="about" rows="4" maxlength="1500" placeholder="I read a lot of history, I like detail and sources, and I use a laptop.">{{ p.about or '' }}</textarea>
@@ -8,4 +8,4 @@
 <button class="btn primary" type="submit">Save</button>
 <p role="status" class="flash {{ 'bad' if failed else 'ok' }}"{% if not (saved or failed) %} hidden{% endif %}>{% if failed %}That was not saved. Please try again in a minute.{% elif saved %}Saved. It applies to the next app you ask for, and to changes.{% endif %}</p></form>
 <p class="muted">When you ask for an app, these answers go to the AI model that plans it, together with your request. Other members do not see them here. If the app is for someone else, such as a child, say so in the request and Elvin designs it for them.</p>
-<div class="row phone">{% if me.admin %}<a class="btn" href="/board">Family board</a>{% endif %}<a class="btn" href="/auth/logout">Sign out</a></div></section>{% endblock %}
+{% if me.admin %}<div class="row phone"><a class="btn" href="/board">Family board</a></div>{% endif %}</section>{% endblock %}

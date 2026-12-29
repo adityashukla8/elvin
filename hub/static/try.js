@@ -89,7 +89,7 @@
     list.forEach(function(m){ s.appendChild(el('p','',(m.who==='you'?'You checked something like it on ':'Someone in your family was sent something like it on ')+day(m.when)+(m.level==='danger'?'. It was marked “Do not trust this”.':'.'))); }); return s; }
 
   function answered(p, reply){ var d=el('div','out'), top=el('div','verdict '+(p.found?'found':'unknown')); top.appendChild(el('h2','',p.found?'What the paper says':'Not in the papers')); top.appendChild(el('p','',p.answer||reply)); top.appendChild(hear(p.answer||reply||'')); d.appendChild(top);
-    if((p.sources||[]).length){ var s=el('section','sources',null,el('h3','','Where it says so')); p.sources.forEach(function(x){ var q=el('blockquote','',x.quote); s.appendChild(el('figure','',null,x.quote?q:null,el('figcaption','',null,el('span','',x.title+(x.page?', page '+x.page:'')),link('btn small',x.page?'Open page '+x.page:'Open it',at(x.href,x.page))))); }); d.appendChild(s); }
+    if((p.sources||[]).length){ var s=el('section','sources',null,el('h3','','Where it says so')); p.sources.forEach(function(x){ var q=el('blockquote','',x.quote); s.appendChild(el('figure','',null,x.quote?q:null,el('figcaption','',null,el('span','',x.title+(x.page?', page '+x.page:'')),x.href?link('btn small',x.page?'Open page '+x.page:'Open it',at(x.href,x.page)):null))); }); d.appendChild(s); }
     if(p.found) d.appendChild(el('p','notice','Elvin can misread a paper. For a claim or a payment, read the page or call the company.')); return d; }
 
   function verdict(r, req, id){ var v=r.verdict||{}, d=el('div','out'), top=el('div','verdict '+(v.level||'unknown')), rs=(v.reasons||[]).slice();
@@ -178,6 +178,9 @@
     rec.onstop=async function(){ stream.getTracks().forEach(function(t){ t.stop(); }); mic.classList.remove('on'); micText.textContent='Speak'; hint.textContent='Writing it down…'; var fd=new FormData(); fd.append('audio',new Blob(chunks,{type:rec.mimeType||'audio/webm'}),'say.webm');
       try{ var d=await (await fetch('/elvin/voice',{method:'POST',body:fd})).json(); if(d.transcript){ say.value=(say.value?say.value+' ':'')+d.transcript; spoken=true; grow(); hint.textContent='Check the words, then send.'; say.focus(); } else hint.textContent=d.error||'I heard nothing. Try again.'; }catch(e){ hint.textContent='Voice is not available. Type instead.'; } };
     rec.start(); mic.classList.add('on'); micText.textContent='Stop'; hint.textContent='Listening…'; };
+
+  // what the guided tour draws with
+  window.Elvin={el:el,working:working,versus:versus,locked:locked,answered:answered,home:function(){ home(); },put:function(node){ current=null; blank.hidden=true; back.hidden=true; out.replaceChildren(node); $('board').scrollTop=0; if(matchMedia('(max-width:820px)').matches) scrollTo(0,0); rows(); }};
 
   var start=room.dataset.start, q=new URLSearchParams(location.search).get('q');
   if(start) fetch('/jobs/'+start+'.json').then(function(r){ return r.json(); }).then(function(j){ var req=j.request||{}; msg('me',req.text||'Please check this file',req.file||''); var line=j.status==='running'?msg('elvin',j.kind==='make'?'I am still building this.':'I am still checking this.'):null; follow(start,j.kind,line); if(line) show(working(j.kind,j.step,start)); }).catch(function(){ show(el('p','notice','That result could not be loaded. Check your connection and reload the page.')); });
