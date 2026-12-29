@@ -12,7 +12,8 @@
 </section>
 <section class="board" id="board" aria-label="Result" tabindex="-1">
 <div class="tohome-row" id="back"{% if not start %} hidden{% endif %}><button type="button" class="tohome" id="tohome"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg>Back to ideas and your apps</button></div>
-<div class="blank" id="blank"{% if start %} hidden{% endif %}><h2>What do you need?</h2>
+<div class="blank" id="blank"{% if start %} hidden{% endif %}>{% if apps %}<h2 id="apps">Your apps</h2><ul class="library">{% for a in apps %}<li><a class="open" href="/a/{{ a.slug }}/"><span class="pic{% if not a.cover %} none{% endif %}">{% if a.cover %}<img src="/shot/{{ a.cover }}" alt="" loading="lazy" width="430" height="430">{% else %}<span aria-hidden="true">{{ a.title[:1] }}</span>{% endif %}</span><span class="name">{{ a.title }}</span></a><a class="edit" href="/apps/{{ a.slug }}/card">Change<span class="vh"> {{ a.title }}</span></a></li>{% endfor %}</ul>{% endif %}
+<h2>What do you need?</h2>
 <p>Pick an idea and it goes into the message box. Change it if you like, then press Send.</p>
 <ul class="starts" id="starts">
 <li><button type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4v7a4 4 0 0 0 4 4h9M14 10l5 5-5 5"/></svg><span>An app for my baby that builds anything in 3D and talks about the part you touch</span></button></li>
@@ -24,7 +25,6 @@
 <li><button type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4v7a4 4 0 0 0 4 4h9M14 10l5 5-5 5"/></svg><span>Is this link safe? https://www.paypal.com</span></button></li>
 <li><button type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4v7a4 4 0 0 0 4 4h9M14 10l5 5-5 5"/></svg><span>An agent says pay 50,000 a year for 15 years and get 12 lakh back. Is that good?</span></button></li>
 <li><button type="button" data-file="1"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.500 12.600 21a5 5 0 0 1-7-7l9-9a3.500 3.500 0 0 1 5 5l-9 9a2 2 0 0 1-3-3l8-8"/></svg><span>Read a bill or a PDF: attach the file</span></button></li></ul>
-{% if apps %}<h3 id="apps">Your apps</h3><ul class="library">{% for a in apps %}<li><a class="open" href="/a/{{ a.slug }}/"><span class="pic{% if not a.cover %} none{% endif %}">{% if a.cover %}<img src="/shot/{{ a.cover }}" alt="" loading="lazy" width="430" height="430">{% else %}<span aria-hidden="true">{{ a.title[:1] }}</span>{% endif %}</span><span class="name">{{ a.title }}</span></a><a class="edit" href="/apps/{{ a.slug }}/card">Change<span class="vh"> {{ a.title }}</span></a></li>{% endfor %}</ul>{% endif %}
 {% if guest %}<h3>Try it with a made-up policy</h3><p class="sub">Elvin has one sample policy, from an insurer we invented. {% for p in papers or [] %}{% if loop.first %}<a href="{{ p.href }}" target="_blank" rel="noopener">Read it</a>.{% endif %}{% endfor %}</p><ul class="starts">
 <li><button type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4v7a4 4 0 0 0 4 4h9M14 10l5 5-5 5"/></svg><span>Does the sample policy cover cataract surgery?</span></button></li>
 <li><button type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4v7a4 4 0 0 0 4 4h9M14 10l5 5-5 5"/></svg><span>Meadowlark Health: your policy MHI-2026-448210 lapses TODAY. Pay Rs 9,999 now to keep your cover. Call +91 55501 00123 or renew at meadowlark-renew.example</span></button></li></ul>
