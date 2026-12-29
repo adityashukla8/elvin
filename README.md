@@ -1,6 +1,6 @@
 # Elvin
 
-**Elvin makes secure apps on the Fly.** A personal agent for each family member. Ask for an app, and Elvin builds it. Send a suspicious link or file, and Elvin checks it. Each job runs on its own computer, never yours.
+**Elvin makes secure apps on the Fly.** Your personal agent for building, understanding and staying safe. Ask for an app, and Elvin builds it. Send a suspicious link or file, and Elvin checks it. Each job runs on its own computer, never yours.
 
 Code written by AI and files sent by strangers have the same problem: neither should run on your own device. Elvin gives each one its own Sprite.
 
