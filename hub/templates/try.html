@@ -11,25 +11,26 @@
 <span class="hint" id="hint" role="status"></span><button type="submit" class="btn primary small" id="send">Send</button></div></form>
 </section>
 <section class="board" id="board" aria-label="Result" tabindex="-1">
-<div class="blank" id="blank"><h2>What does your family need?</h2>
-<p>Say it in the message box. Your app or answer appears here. Or pick a line to start with.</p>
+<div class="tohome-row" id="back"{% if not start %} hidden{% endif %}><button type="button" class="tohome" id="tohome"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg>Back to ideas and your apps</button></div>
+<div class="blank" id="blank"{% if start %} hidden{% endif %}><h2>What does your family need?</h2>
+<p>Pick an idea and it goes into the message box. Change it if you like, then press Send.</p>
 <ul class="starts" id="starts">
-<li><button type="button">An app for my baby that builds anything in 3D and talks about the part you touch</button></li>
-<li><button type="button">Turn any text I paste into a short explainer film with a voice</button></li>
-<li><button type="button">A picture timeline of the history of anything, like India</button></li>
-<li><button type="button">A 3D gallery I can walk through, with art from any country</button></li>
-<li><button type="button">A game maker: I say an idea and it builds a game I can play</button></li>
-<li><button type="button">Show all our family’s spending in one place</button></li>
-<li><button type="button">Is this link safe? https://www.paypal.com</button></li>
-<li><button type="button">An agent says pay 50,000 a year for 15 years and get 12 lakh back. Is that good?</button></li>
-<li><button type="button" data-file="1">Read a bill or a PDF: attach the file</button></li></ul>
+<li><button type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4v7a4 4 0 0 0 4 4h9M14 10l5 5-5 5"/></svg><span>An app for my baby that builds anything in 3D and talks about the part you touch</span></button></li>
+<li><button type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4v7a4 4 0 0 0 4 4h9M14 10l5 5-5 5"/></svg><span>Turn any text I paste into a short explainer film with a voice</span></button></li>
+<li><button type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4v7a4 4 0 0 0 4 4h9M14 10l5 5-5 5"/></svg><span>A picture timeline of the history of anything, like India</span></button></li>
+<li><button type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4v7a4 4 0 0 0 4 4h9M14 10l5 5-5 5"/></svg><span>A 3D gallery I can walk through, with art from any country</span></button></li>
+<li><button type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4v7a4 4 0 0 0 4 4h9M14 10l5 5-5 5"/></svg><span>A game maker: I say an idea and it builds a game I can play</span></button></li>
+<li><button type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4v7a4 4 0 0 0 4 4h9M14 10l5 5-5 5"/></svg><span>Show all our family’s spending in one place</span></button></li>
+<li><button type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4v7a4 4 0 0 0 4 4h9M14 10l5 5-5 5"/></svg><span>Is this link safe? https://www.paypal.com</span></button></li>
+<li><button type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4v7a4 4 0 0 0 4 4h9M14 10l5 5-5 5"/></svg><span>An agent says pay 50,000 a year for 15 years and get 12 lakh back. Is that good?</span></button></li>
+<li><button type="button" data-file="1"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.500 12.600 21a5 5 0 0 1-7-7l9-9a3.500 3.500 0 0 1 5 5l-9 9a2 2 0 0 1-3-3l8-8"/></svg><span>Read a bill or a PDF: attach the file</span></button></li></ul>
+{% if apps %}<h3 id="apps">Your apps</h3><ul class="library">{% for a in apps %}<li><a class="open" href="/a/{{ a.slug }}/"><span class="pic{% if not a.cover %} none{% endif %}">{% if a.cover %}<img src="/shot/{{ a.cover }}" alt="" loading="lazy" width="430" height="430">{% else %}<span aria-hidden="true">{{ a.title[:1] }}</span>{% endif %}</span><span class="name">{{ a.title }}</span></a><a class="edit" href="/apps/{{ a.slug }}/card">Change<span class="vh"> {{ a.title }}</span></a></li>{% endfor %}</ul>{% endif %}
 {% if guest %}<h3>Try it with a made-up policy</h3><p class="sub">Elvin has one sample policy, from an insurer we invented. {% for p in papers or [] %}{% if loop.first %}<a href="{{ p.href }}" target="_blank" rel="noopener">Read it</a>.{% endif %}{% endfor %}</p><ul class="starts">
-<li><button type="button">Does the sample policy cover cataract surgery?</button></li>
-<li><button type="button">Meadowlark Health: your policy MHI-2026-448210 lapses TODAY. Pay Rs 9,999 now to keep your cover. Call +91 55501 00123 or renew at meadowlark-renew.example</button></li></ul>
+<li><button type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4v7a4 4 0 0 0 4 4h9M14 10l5 5-5 5"/></svg><span>Does the sample policy cover cataract surgery?</span></button></li>
+<li><button type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4v7a4 4 0 0 0 4 4h9M14 10l5 5-5 5"/></svg><span>Meadowlark Health: your policy MHI-2026-448210 lapses TODAY. Pay Rs 9,999 now to keep your cover. Call +91 55501 00123 or renew at meadowlark-renew.example</span></button></li></ul>
 {% else %}<h3>Your papers</h3>{% if papers %}<ul class="papers" id="papers">{% for p in papers %}<li data-id="{{ p.id }}"><div><a href="{{ p.href }}" target="_blank" rel="noopener">{{ p.title }}</a><span class="state">{{ 'Sample' if p.sample else ('Shared with family' if p.shared else 'Only you') if p.mine else p.whose }}</span></div>{% if p.mine and not p.sample %}<div class="do"><button type="button" class="plain" data-do="share" data-to="{{ 0 if p.shared else 1 }}">{{ 'Stop sharing' if p.shared else 'Share with family' }}</button><button type="button" class="plain" data-do="ask">Remove</button></div>
 <div class="sure" hidden><p>Elvin will forget {{ p.title }}. The file stays in your Box folder, where you can delete it.</p><button type="button" class="btn small bad" data-do="remove">Yes, forget it</button><button type="button" class="btn small" data-do="stay">Keep it</button></div><p class="notice" role="status"></p>{% endif %}</li>{% endfor %}</ul>
-{% else %}<ul class="starts"><li><button type="button" data-file="1">Add a policy: attach it, and Elvin checks it before you decide to keep it</button></li></ul>{% endif %}{% endif %}
-{% if apps %}<h3>Your apps</h3><ul class="rows">{% for a in apps %}<li><a href="/a/{{ a.slug }}/">{{ a.title }}</a><a class="aside" href="/apps/{{ a.slug }}/card">Change or undo</a></li>{% endfor %}</ul>{% endif %}
-{% if recent %}<h3>Earlier</h3><ul class="rows" id="recent">{% for r in recent %}<li><a href="/{{ 'make' if r.kind == 'make' else 'check' }}/{{ r.id }}">{{ r.title or 'Untitled' }}</a><span class="aside {{ r.level or '' }}">{{ 'Working' if r.status == 'running' else ('Not built' if r.status == 'failed' else 'App') if r.kind == 'make' else LEVEL_WORDS.get(r.level, 'Could not check') }}</span></li>{% endfor %}</ul>{% endif %}</div>
+{% else %}<ul class="starts"><li><button type="button" data-file="1"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.500 12.600 21a5 5 0 0 1-7-7l9-9a3.500 3.500 0 0 1 5 5l-9 9a2 2 0 0 1-3-3l8-8"/></svg><span>Add a policy: attach it, and Elvin checks it before you decide to keep it</span></button></li></ul>{% endif %}{% endif %}
+{% if recent %}<h3>Earlier</h3><ul class="rows" id="recent">{% for r in recent %}<li><a href="/{{ 'make' if r.kind == 'make' else 'check' }}/{{ r.id }}">{{ r.title or 'Untitled' }}</a><span class="aside {{ r.level or '' }}">{{ 'Working' if r.status == 'running' else 'Stopped' if r.status == 'stopped' else ('Not built' if r.status == 'failed' else 'App') if r.kind == 'make' else LEVEL_WORDS.get(r.level, 'Could not check') }}</span></li>{% endfor %}</ul>{% endif %}</div>
 <div id="result"></div></section></main>{% endblock %}
 {% block scripts %}<script src="/static/try.js?v={{ asset_v }}"></script>{% endblock %}

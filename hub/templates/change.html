@@ -1,12 +1,13 @@
 {% extends "base.html" %}{% block title %}Change · Elvin{% endblock %}{% block body %}
 <section class="card" id="change" data-cid="{{ change.id }}" data-status="{{ change.status }}">
 <h1>{{ app.title }}: “{{ change.request }}”</h1>
-{% if change.status == 'building' %}<p class="sub" id="step">A copy of the live app, with its data, is being changed. The live app is untouched.</p><div class="spinner"></div>
+{% if change.status == 'building' %}<p class="sub" id="step">A copy of the live app, with its data, is being changed. The live app is untouched.</p><div class="spinner"></div><form method="post" action="/apps/{{ app.slug }}/change/{{ change.id }}/stop"><button class="btn" type="submit">Stop this change</button></form>
 {% elif change.status == 'ready' %}
 <p class="sub">Both versions hold the same data. Open each, then decide.</p>
 <div class="compare"><a class="btn" href="/a/{{ app.slug }}/" target="_blank" rel="noopener">Current version</a><a class="btn primary" href="/pv/{{ change.id }}/" target="_blank" rel="noopener">New version</a></div>
 <form method="post" action="/apps/{{ app.slug }}/change/{{ change.id }}/decide" class="row"><button class="btn primary" name="keep" value="yes">Keep the new one</button><button class="btn" name="keep" value="no">No, throw it away</button></form>
 {% elif change.status == 'kept' %}<p role="status" class="flash ok">Kept. This is now the live app.</p><a class="btn primary" href="/a/{{ app.slug }}/">Open it</a>
 {% elif change.status == 'rejected' %}<p role="status" class="flash info">Thrown away. Your app is as it was.</p><a class="btn" href="/apps/{{ app.slug }}/card">Back</a>
+{% elif change.status == 'stopped' %}<p role="status" class="flash info">You stopped this change. Your app is as it was.</p><a class="btn" href="/apps/{{ app.slug }}/card">Back</a>
 {% else %}<p role="status" class="flash bad">{{ change.error }}</p><a class="btn" href="/apps/{{ app.slug }}/card">Back</a>{% endif %}
 </section>{% endblock %}

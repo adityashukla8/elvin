@@ -1,4 +1,5 @@
 {% extends "base.html" %}{% block title %}{{ app.title }} · Elvin{% endblock %}{% block body %}
+<a class="tohome" href="/try"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg>Back to your apps</a>
 <section class="card"><h1>{{ app.title }}</h1><p class="sub">{{ app.description }}</p>
 {% if note %}<p role="status" class="flash {{ note[0] }}">{{ note[1] }}</p>{% endif %}<div class="row"><a class="btn primary" href="/a/{{ app.slug }}/">Open the app</a></div></section>
 <section class="card"><h2>Change something</h2>

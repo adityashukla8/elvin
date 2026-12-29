@@ -2,13 +2,25 @@
   var $=function(id){return document.getElementById(id)}, room=document.querySelector('.room');
   var thread=$('thread'), form=$('composer'), say=$('say'), up=$('upload'), hint=$('hint'), out=$('result'), blank=$('blank'), send=$('send');
   var past=[]; // the last few turns, so an answer can follow from them
-  var keep='', spoken=false, current=null, file=null, face=document.querySelector('.msg.elvin .face');
+  var keep='', spoken=false, current=null, file=null, back=$('back'), live={}, stale=false, pending=null, face=document.querySelector('.msg.elvin .face');
 
   // everything from outside goes in as text, never as markup
   function el(tag, cls, text){ var e=document.createElement(tag); if(cls) e.className=cls; if(text!=null) e.textContent=text; for(var i=3;i<arguments.length;i++) if(arguments[i]) e.appendChild(arguments[i]); return e; }
   function cap(s){ s=String(s||''); return s.charAt(0).toUpperCase()+s.slice(1); }
   function msg(who, text, small){ var p=el('p','',text), m=el('div','msg '+who); if(who==='elvin') m.appendChild(face.cloneNode(true)); if(small) p.appendChild(el('small','',small)); m.appendChild(p); thread.appendChild(m); thread.scrollTop=thread.scrollHeight; return p; }
-  function show(node){ blank.hidden=true; blank.style.display='none'; out.replaceChildren(node); $('board').scrollTop=0; if(matchMedia('(max-width:820px)').matches) out.scrollIntoView({block:'start',behavior:matchMedia('(prefers-reduced-motion:reduce)').matches?'auto':'smooth'}); }
+  function toBoard(node){ $('board').scrollTop=0; if(matchMedia('(max-width:820px)').matches) node.scrollIntoView({block:'start',behavior:matchMedia('(prefers-reduced-motion:reduce)').matches?'auto':'smooth'}); }
+  function show(node){ blank.hidden=true; back.hidden=false; out.replaceChildren(node); toBoard(back); rows(); }
+  function go(path){ if(location.pathname!==path) history.pushState(null,'',path); }
+  // under a running job in the conversation: only while the panel shows something else, because the panel has its own Stop
+  function rows(){ Object.keys(live).forEach(function(id){ var r=live[id].row; if(r) r.hidden=current===id; }); }
+  // back to the ideas and apps. A job that is running carries on
+  function home(){ current=null; out.replaceChildren(); back.hidden=true; blank.hidden=false; rows(); toBoard(blank); $('board').focus({preventScroll:true}); if(stale) refresh(); }
+  async function refresh(){ try{ var t=await (await fetch('/try')).text(), fresh=new DOMParser().parseFromString(t,'text/html').getElementById('blank'); if(fresh && !blank.hidden){ stale=false; blank.replaceChildren.apply(blank,Array.from(fresh.childNodes)); } }catch(e){} }
+  async function open(id, kind){ current=id; if(live[id]){ show(working(kind,live[id].step,id)); return; }
+    try{ var j=await (await fetch('/jobs/'+id+'.json')).json(); if(current!==id) return; if(j.status==='missing') throw 0; if(j.status==='running') follow(id,kind); else { show(finish(j,id)); current=null; } }
+    catch(e){ if(current===id) show(el('p','notice','That result is not available in this browser.')); } }
+  async function stopJob(id, kind){ var l=live[id]; if(!l || l.halting) return; l.halting=true; if(current===id) show(working(kind,l.step,id)); if(l.stop) l.stop.disabled=true;
+    var d=await post('/jobs/'+id+'/stop').catch(function(){ return {ok:false}; }); if(d.ok!==true){ l.halting=false; l.bad=true; if(l.stop) l.stop.disabled=false; if(current===id) show(working(kind,l.step,id)); } }
   // on a phone the page scrolls, not the thread, and the message box covers its foot
   function toEnd(){ thread.scrollTop=thread.scrollHeight; if(!matchMedia('(max-width:820px)').matches) return; var m=thread.lastElementChild; m.style.scrollMarginTop='72px'; m.style.scrollMarginBottom=(form.offsetHeight+28)+'px'; m.scrollIntoView({block:m.offsetHeight>innerHeight-form.offsetHeight-120?'start':'end'}); }
   function grow(){ say.style.height='auto'; say.style.height=Math.min(say.scrollHeight,220)+'px'; }
@@ -21,8 +33,12 @@
   var STEPS={check:['A fresh computer is starting','Opening it there, away from yours','Comparing what it found with the rules'],
              make:['Understanding what you need','Preparing a sealed computer','Writing the app','Testing it before you see it']};
   function stage(kind, step){ step=step||''; if(kind==='check') return /writing/.test(step)?2:/opening/.test(step)?1:0; return /starting it|check failed/.test(step)?3:/writing/.test(step)?2:/forking/.test(step)?1:0; }
-  function working(kind, step){ var n=stage(kind,step), ol=el('ol','steps'); STEPS[kind].forEach(function(s,i){ var li=el('li',i<n?'past':i===n?'now':'',s); if(i===n) li.setAttribute('aria-current','step'); ol.appendChild(li); });
-    var d=el('div','out'); d.appendChild(el('div','',null,el('h2','',kind==='make'?'Building your app':'Checking it now'),ol)); d.appendChild(el('p','notice',kind==='make'?'This usually takes about 5 minutes. Put the kettle on, Elvin will have it ready right here.':'Most checks take 10 to 30 seconds.')); return d; }
+  function working(kind, step, id){ var l=live[id]||{}, n=stage(kind,step), ol=el('ol','steps'); STEPS[kind].forEach(function(s,i){ var li=el('li',i<n?'past':i===n?'now':'',s); if(i===n) li.setAttribute('aria-current','step'); ol.appendChild(li); });
+    var d=el('div','out'); d.appendChild(el('div','',null,el('h2','',kind==='make'?'Building your app':'Checking it now'),ol)); d.appendChild(el('p','notice',kind==='make'?'This usually takes about 5 minutes. Put the kettle on, Elvin will have it ready right here.':'Most checks take 10 to 30 seconds.'));
+    var b=button('btn',l.halting?'Stopping…':kind==='make'?'Stop building':'Stop checking',function(){ stopJob(id,kind); }), box=el('div','acts',null,b); b.disabled=!!l.halting; if(l.bad) box.appendChild(el('p','notice','That did not go through. Please try again.')); d.appendChild(box); return d; }
+  function halted(j){ var d=el('div','out'), top=el('div','verdict unknown',null,el('h2','','You stopped this'),el('p','',j.kind==='make'?'The app was not finished. Its half-built computer is being destroyed, and nothing was kept.':'The check was not finished. The throwaway computer is being destroyed, and nothing was kept.')); d.appendChild(top);
+    var t=(j.request||{}).text; if(t) d.appendChild(el('div','acts',null,button('btn primary','Edit the request',function(){ fill(t); }))); return d; }
+  function fill(t){ say.value=t; grow(); say.focus(); say.setSelectionRange(t.length,t.length); say.scrollTop=say.scrollHeight; hint.textContent='Ready to send, or change it first.'; form.classList.remove('filled'); void form.offsetWidth; form.classList.add('filled'); }
 
   function shot(src, cap2){ var im=el('img'); im.src=src; im.alt=cap2||'The page as it looked on the throwaway computer'; var box=el('div','shot-in',null,im), b=el('button','plain','Show the whole page'), fig=el('figure','shot'); b.type='button';
     b.onclick=function(){ b.textContent=fig.classList.toggle('full')?'Show less':'Show the whole page'; };
@@ -104,7 +120,7 @@
 
   function made(j){ var r=j.result||{}, d=el('div','out'), top;
     if(j.status==='done'){ top=el('div','verdict clear'); top.appendChild(el('h2','',r.title+' is ready')); top.appendChild(el('p','','Built and tested in '+(r.seconds<100?Math.round(r.seconds)+' seconds':Math.round(r.seconds/60)+' minutes')+', on its own computer. '+((r.web||[]).length?'It can reach only '+r.web.slice(0,3).join(', ')+(r.web.length>3?' and '+(r.web.length-3)+' more sites':'')+'.':'It has no internet access.'))); var a=el('a','btn primary','Open the app'); a.href='/a/'+r.slug+'/'; top.appendChild(a); d.appendChild(top); if(r.cannot) d.appendChild(el('p','notice',r.cannot)); if(r.shot) d.appendChild(shot(r.shot,'The first screen, from its test in a real browser')); var c=el('a','','Change it, undo, or see what it can reach'); c.href='/apps/'+r.slug+'/card'; d.appendChild(c); }
-    else { top=el('div','verdict unknown'); top.appendChild(el('h2','',r.offline?'Apps are off right now':'Elvin could not build this')); top.appendChild(el('p','',cap(r.error||'Something went wrong.'))); d.appendChild(top); d.appendChild(el('p','notice',r.offline?'Your request was not used up. You can still open a finished one.':'The half-built computer was destroyed, and nothing is left running.')); if(!r.offline&&(j.request||{}).text){ var again=el('button','btn primary','Try again'), box=el('div','acts'); again.type='button'; again.onclick=function(){ if(send.disabled) return; again.disabled=true; say.value=j.request.text; submit(); }; box.appendChild(again); d.appendChild(box); } if(r.offline){ var row=el('div','acts'); [['medicines','Medicines'],['policies','Policies'],['spending','Spending']].forEach(function(x){ var a=el('a','btn','Open '+x[1]); a.href='/a/sample-'+x[0]+'/'; row.appendChild(a); }); d.appendChild(row); } }
+    else { top=el('div','verdict unknown'); top.appendChild(el('h2','',r.offline?'Apps are off right now':'Elvin could not build this')); top.appendChild(el('p','',cap(r.error||'Something went wrong.'))); d.appendChild(top); d.appendChild(el('p','notice',r.offline?'Your request was not used up. You can still open a finished one.':'The half-built computer was destroyed, and nothing is left running.')); if(!r.offline&&(j.request||{}).text){ var again=el('button','btn primary','Try again'), box=el('div','acts'); again.type='button'; again.onclick=function(){ if(pending) return; again.disabled=true; say.value=j.request.text; submit(); }; box.appendChild(again); d.appendChild(box); } if(r.offline){ var row=el('div','acts'); [['medicines','Medicines'],['policies','Policies'],['spending','Spending']].forEach(function(x){ var a=el('a','btn','Open '+x[1]); a.href='/a/sample-'+x[0]+'/'; row.appendChild(a); }); d.appendChild(row); } }
     return d; }
 
   function money(o){ var f=function(n){ return o.currency+Number(n).toLocaleString(o.currency==='₹'?'en-IN':undefined); }, d=el('div','out'), top=el('div','verdict '+o.level);
@@ -113,39 +129,46 @@
     var ul=el('ul','reasons'); (o.assumed||[]).forEach(function(t){ ul.appendChild(el('li','',t)); }); d.appendChild(el('section','',null,el('h3','','What I assumed'),ul));
     d.appendChild(el('p','notice','Before signing, ask for the product’s registration number and check it on the regulator’s own site.')); return d; }
 
-  function finish(j, id){ var r=j.result||{}; if(j.kind==='make') return made(j); return verdict(r,j.request||{},id); }
+  function finish(j, id){ var r=j.result||{}; if(j.status==='stopped') return halted(j); if(j.kind==='make') return made(j); return verdict(r,j.request||{},id); }
   // every job is followed to its end, so asking something else meanwhile never loses an answer. Only the newest one draws on the panel
-  function follow(id, kind, line){ current=id; var fails=0, last='';
+  function follow(id, kind, line){ current=id; var fails=0, last='', me=live[id]={step:''}; stale=true;
+    if(line){ me.stop=button('btn small',kind==='make'?'Stop building':'Stop checking',function(){ stopJob(id,kind); }); me.row=el('span','answers',null,button('btn small','Show progress',function(){ go('/'+kind+'/'+id); open(id,kind); }),me.stop); line.appendChild(me.row); rows(); }
     (async function tick(){ try{ var res=await fetch('/jobs/'+id+'.json'), j=await res.json(), mine=current===id;
-        if(j.status==='missing'){ if(mine) show(el('p','notice','That result is not available in this browser.')); return; }
-        if(j.status!=='running'){ if(mine){ show(finish(j,id)); current=null; } var t=j.kind==='make'?(j.status==='done'?j.result.title+' is ready. You can open it on the result panel.':cap((j.result||{}).error)):((j.result||{}).spoken||'')+(((j.result||{}).save||{}).state==='offer'?' You can add it to your papers on the result panel.':''); if(line) line.textContent=t; else line=msg('elvin',t); if(!mine){ var o=el('a','btn small','Show it'), w=el('span','answers'); o.href='/'+kind+'/'+id; w.appendChild(o); line.appendChild(w); } past.push({who:'elvin',text:String(t).slice(0,400)}); thread.scrollTop=thread.scrollHeight; return; }
-        var s=stage(kind,j.step); if(mine && String(s)!==last){ last=String(s); show(working(kind,j.step)); } fails=0;
+        if(j.status==='missing'){ delete live[id]; if(mine) show(el('p','notice','That result is not available in this browser.')); return; }
+        if(j.status!=='running'){ delete live[id]; stale=true; if(mine){ show(finish(j,id)); current=null; } else if(!blank.hidden) refresh(); var t=j.status==='stopped'?'Stopped. Nothing was kept.':j.kind==='make'?(j.status==='done'?j.result.title+' is ready. You can open it on the result panel.':cap((j.result||{}).error)):((j.result||{}).spoken||'')+(((j.result||{}).save||{}).state==='offer'?' You can add it to your papers on the result panel.':''); if(line) line.textContent=t; else line=msg('elvin',t); if(!mine && j.status!=='stopped') line.appendChild(el('span','answers',null,button('btn small','Show it',function(){ go('/'+kind+'/'+id); open(id,kind); }))); past.push({who:'elvin',text:String(t).slice(0,400)}); thread.scrollTop=thread.scrollHeight; return; }
+        me.step=j.step; var s=stage(kind,j.step); if(mine && String(s)!==last){ last=String(s); show(working(kind,j.step,id)); } fails=0;
       }catch(e){ if(++fails>8){ if(current===id) show(el('p','notice','The connection dropped. Reload the page to see the result.')); return; } }
       setTimeout(tick,1500); })(); }
 
+  // while an answer is on its way, Send is a Stop button
+  function wait(on){ pending=on; send.textContent=on?'Stop':'Send'; send.classList.toggle('primary',!on); send.classList.toggle('halt',!!on); }
+  function halt(){ if(Date.now()-pending.at<400) return; pending.stopped=true; post('/ask/stop',{turn:pending.turn}).catch(function(){}); pending.ctl.abort(); }
   async function submit(){ var shown=false, text=say.value.trim(), f=file; if(!text && !f){ hint.textContent='Type something or attach a file.'; say.focus(); return; }
     hint.textContent=''; msg('me',text||'Please check this file',f?f.name:''); var fd=new FormData(); fd.append('text',text); fd.append('prev',keep); if(f) fd.append('upload',f);
     fd.append('history',JSON.stringify(past.slice(-10))); past.push({who:'me',text:text||'(sent a file)'});
-    say.value=''; grow(); setFile(null); send.disabled=true; var line=msg('elvin','One moment…'); line.classList.add('waiting'); toEnd();
-    try{ var r=await fetch('/ask',{method:'POST',body:fd}); if(!r.ok) throw 0; var d=await r.json(); keep=d.keep||''; line.textContent=d.reply; line.classList.remove('waiting'); past.push({who:'elvin',text:d.reply}); if((d.links||[]).length){ var ls=el('span','answers'); d.links.forEach(function(l){ var a=el('a','btn small',l.label); a.href=l.href; ls.appendChild(a); }); line.appendChild(ls); }
-      if(d.state==='job'){ shown=true; show(working(d.kind,'')); history.replaceState(null,'','/'+d.kind+'/'+d.job); follow(d.job,d.kind,line); }
-      else if(d.state==='papers'){ current=null; shown=true; show(answered(d.papers||{},d.reply)); } else if(d.state==='offer'){ current=null; shown=true; show(money(d.offer)); } else if(d.state==='limit' && !current){ show(el('p','notice',d.reply)); } }
-    catch(e){ past.pop(); line.classList.remove('waiting'); line.textContent='I could not send that. Check your connection and try again.'; say.value=text; grow(); setFile(f); }
-    send.disabled=false; if(shown) thread.scrollTop=thread.scrollHeight; else toEnd(); if(!matchMedia('(pointer:coarse)').matches) say.focus(); }
+    say.value=''; grow(); setFile(null); var p={turn:Array.from(crypto.getRandomValues(new Uint8Array(16)),function(b){ return ('0'+b.toString(16)).slice(-2); }).join(''),ctl:new AbortController(),at:Date.now()}; wait(p); fd.append('turn',p.turn); var line=msg('elvin','One moment…'); line.classList.add('waiting'); toEnd();
+    try{ var r=await fetch('/ask',{method:'POST',body:fd,signal:p.ctl.signal}); if(!r.ok) throw 0; var d=await r.json(); keep=d.keep||''; line.textContent=d.reply; line.classList.remove('waiting'); past.push({who:'elvin',text:d.reply}); if((d.links||[]).length){ var ls=el('span','answers'); d.links.forEach(function(l){ var a=el('a','btn small',l.label); a.href=l.href; ls.appendChild(a); }); line.appendChild(ls); }
+      if(d.state==='job'){ shown=true; go('/'+d.kind+'/'+d.job); follow(d.job,d.kind,line); show(working(d.kind,'',d.job)); }
+      else if(d.state==='papers'){ current=null; shown=true; go('/try'); show(answered(d.papers||{},d.reply)); } else if(d.state==='offer'){ current=null; shown=true; go('/try'); show(money(d.offer)); } else if(d.state==='limit' && !current){ show(el('p','notice',d.reply)); } }
+    catch(e){ past.pop(); line.classList.remove('waiting'); line.textContent=p.stopped?'Stopped.':'I could not send that. Check your connection and try again.'; if(!say.value){ say.value=text; grow(); } if(!file) setFile(f); }
+    wait(null); if(shown) thread.scrollTop=thread.scrollHeight; else toEnd(); if(!matchMedia('(pointer:coarse)').matches) say.focus(); }
 
-  form.onsubmit=function(e){ e.preventDefault(); if(!send.disabled) submit(); };
-  say.oninput=grow; say.onkeydown=function(e){ if(e.key==='Enter' && !e.shiftKey && !e.isComposing && !matchMedia('(pointer:coarse)').matches){ e.preventDefault(); form.requestSubmit(); } };
+  form.onsubmit=function(e){ e.preventDefault(); if(pending) halt(); else submit(); };
+  say.oninput=grow; say.onkeydown=function(e){ if(e.key==='Enter' && !e.shiftKey && !e.isComposing && !matchMedia('(pointer:coarse)').matches){ e.preventDefault(); if(!pending) form.requestSubmit(); } };
   say.onpaste=function(e){ var f=e.clipboardData && e.clipboardData.files[0]; if(f){ e.preventDefault(); setFile(f); } };
   up.onchange=function(){ setFile(up.files[0]); say.focus(); }; $('unfile').onclick=function(){ setFile(null); say.focus(); };
   ['dragover','dragleave','drop'].forEach(function(n){ room.addEventListener(n,function(e){ e.preventDefault(); form.classList.toggle('over',n==='dragover'); if(n==='drop' && e.dataTransfer.files[0]){ setFile(e.dataTransfer.files[0]); say.focus(); } }); });
-  if($('papers')) $('papers').onclick=function(e){ var b=e.target.closest('button[data-do]'); if(!b) return; var li=b.closest('li'), id=li.dataset.id, note=li.querySelector('.notice'), what=b.dataset.do, sure=li.querySelector('.sure');
+  function paper(b){ var li=b.closest('li'), id=li.dataset.id, note=li.querySelector('.notice'), what=b.dataset.do, sure=li.querySelector('.sure');
     if(what==='ask' || what==='stay'){ sure.hidden=what==='stay'; li.querySelector(what==='ask'?'[data-do=stay]':'[data-do=ask]').focus(); return; }
     b.disabled=true; note.textContent='One moment…';
     post('/papers/'+id+'/'+what,what==='share'?{share:b.dataset.to}:{}).then(function(d){ if(!d.ok) throw 0; note.textContent='';
       if(what==='remove'){ var ul=li.parentNode; li.remove(); if(!ul.children.length) ul.replaceWith(el('p','notice','No papers left. Attach one to add it again.')); return; }
       var on=b.dataset.to==='1'; li.querySelector('.state').textContent=on?'Shared with family':'Only you'; b.dataset.to=on?'0':'1'; b.textContent=on?'Stop sharing':'Share with family'; b.disabled=false;
     }).catch(function(){ note.textContent='That did not go through. Please try again.'; b.disabled=false; }); };
-  blank.onclick=function(e){ var b=e.target.closest('.starts button'); if(!b) return; if(b.dataset.file){ up.click(); return; } say.value=b.textContent; grow(); say.focus(); };
+  // an idea only fills the message box. Sending it is always a second step
+  blank.onclick=function(e){ var d=e.target.closest('button[data-do]'); if(d) return paper(d); var b=e.target.closest('.starts button'); if(!b) return; if(b.dataset.file){ up.click(); return; } fill(b.textContent.trim()); };
+  $('tohome').onclick=function(){ go('/try'); home(); };
+  window.onpopstate=function(){ var m=location.pathname.match(/^\/(make|check)\/(\w+)$/); if(m) open(m[2],m[1]); else home(); };
 
   var rec=null, chunks=[], mic=$('mic'), micText=mic.querySelector('span');
   mic.onclick=async function(){ if(rec && rec.state==='recording'){ rec.stop(); return; }
@@ -157,7 +180,7 @@
     rec.start(); mic.classList.add('on'); micText.textContent='Stop'; hint.textContent='Listening…'; };
 
   var start=room.dataset.start, q=new URLSearchParams(location.search).get('q');
-  if(start) fetch('/jobs/'+start+'.json').then(function(r){ return r.json(); }).then(function(j){ var req=j.request||{}; msg('me',req.text||'Please check this file',req.file||''); if(j.status==='running') show(working(j.kind,j.step)); follow(start,j.kind); });
+  if(start) fetch('/jobs/'+start+'.json').then(function(r){ return r.json(); }).then(function(j){ var req=j.request||{}; msg('me',req.text||'Please check this file',req.file||''); var line=j.status==='running'?msg('elvin',j.kind==='make'?'I am still building this.':'I am still checking this.'):null; follow(start,j.kind,line); if(line) show(working(j.kind,j.step,start)); }).catch(function(){ show(el('p','notice','That result could not be loaded. Check your connection and reload the page.')); });
   else if(q){ history.replaceState(null,'','/try'); say.value=q; grow(); say.focus(); hint.textContent='Ready to send.'; }
   else if(!matchMedia('(pointer:coarse)').matches) say.focus();
 })();

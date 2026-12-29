@@ -110,9 +110,10 @@ def event(kind, owner, detail, seconds=None):
 
 
 def job_update(jid, **kw):
+    """False when its owner has stopped the job. A stopped job stays stopped, whatever its worker still reports."""
     with db() as c:
         sets = ", ".join(f"{k}=?" for k in kw)
-        c.execute(f"UPDATE jobs SET {sets} WHERE id=?", [json.dumps(v) if isinstance(v, (dict, list)) else v for v in kw.values()] + [jid])
+        return bool(c.execute(f"UPDATE jobs SET {sets} WHERE id=? AND status!='stopped'", [json.dumps(v) if isinstance(v, (dict, list)) else v for v in kw.values()] + [jid]).rowcount)
 
 
 def job_get(jid):
@@ -266,8 +267,14 @@ def try_page(request, job=None):
     """The workspace: conversation on the left, result on the right."""
     member, guest = who(request)
     with db() as c:
-        apps = [dict(r) for r in c.execute("SELECT slug, title, description FROM apps WHERE owner=? ORDER BY created DESC", (member,))] if not guest else []
+        apps = [dict(r) for r in c.execute("SELECT slug, title, description FROM apps WHERE owner=? ORDER BY created DESC", (member,))]
+        built = [dict(r) for r in c.execute("SELECT id, owner, result FROM jobs WHERE kind='make' AND status='done' AND owner=?", (member,))]
         rows = [dict(r) for r in c.execute("SELECT id, kind, owner, status, request, result, created FROM jobs WHERE owner=? ORDER BY created DESC LIMIT ?", (member, 500 if guest else 12))]
+    covers = {json.loads(r["result"] or "{}").get("slug"): r["id"] for r in built if may_see(request, r)}  # the picture from each app's own test
+    if guest:  # a guest's app is found by the browser that made it
+        apps = [a for a in apps if a["slug"] in covers]
+    for a in apps:
+        a["cover"] = covers.get(a["slug"], "") if os.path.exists(os.path.join(DATA, "shots", covers.get(a["slug"], "-") + ".jpg")) else ""
     recent = []
     for r in [x for x in rows if may_see(request, x)][:12]:
         req, res = json.loads(r["request"] or "{}"), json.loads(r["result"] or "{}")
@@ -368,7 +375,7 @@ async def not_found(request: Request, exc):
 
 
 # ------------------------------------------------------------------ checks
-def talk(request, member, guest, text, history):
+def talk(request, member, guest, text, history, turn=""):
     """Anything that is not plainly a check, an app or an offer goes to the model, with the facts this person may know. It answers, or says which of the two it is."""
     if not spend("chat-" + (guest_key(request) if guest else member), 1, 25 if guest else 200) or guest and not spend("chat-guests", 1, 400):
         return {"do": "limit"}
@@ -392,8 +399,10 @@ def talk(request, member, guest, text, history):
                       "kept": "I keep what they write in About you, their apps, and what they asked me to check or build. " + ("They are the family admin and can see the family board." if MEMBERS[member].get("admin") else "Other members cannot see it, but the family admin sees a board of checks and apps.") + " If something dangerous reaches two members, the second is told that someone in the family was sent it too, without saying who.",
                       "documents": "I answer from saved_papers when asked: those they approved, and those the family shared with them. I never say whether anyone has papers that are not shared."})
     try:
-        st, d = svc.builder("/chat", {"text": text[:4000], "history": said, "facts": facts}, timeout=60)
+        st, d = svc.builder("/chat", {"text": text[:4000], "history": said, "facts": facts, "job": turn}, timeout=60)
     except Exception:
+        return None
+    if TURNS.get(turn) == "stopped":  # nothing from a stopped answer is remembered
         return None
     if st != 200 or not isinstance(d, dict) or not str(d.get("reply") or "").strip():
         return None
@@ -429,9 +438,10 @@ def talk(request, member, guest, text, history):
 
 
 @app.post("/ask")
-async def ask(request: Request, text: str = Form(""), prev: str = Form(""), history: str = Form(""), upload: UploadFile = File(None)):
+async def ask(request: Request, text: str = Form(""), prev: str = Form(""), history: str = Form(""), turn: str = Form(""), upload: UploadFile = File(None)):
     """One entry point for everything a person can say or send. Code decides what it is, see router.py."""
     member, guest = who(request)
+    turn = turn_name(turn)
     data = await upload.read() if upload and upload.filename else b""
     if len(data) > MAX_UPLOAD:
         return JSONResponse({"state": "reply", "reply": "That file is over 20 MB. Please send a smaller one."})
@@ -439,17 +449,17 @@ async def ask(request: Request, text: str = Form(""), prev: str = Form(""), hist
         return JSONResponse({"state": "reply", "reply": "That file is empty, so there is nothing to look at. Try attaching it again."})
     name = re.sub(r"[^A-Za-z0-9._-]", "_", upload.filename)[-80:] if data else None
     if not data and papers.is_question(text):
-        out = await run_in_threadpool(ask_papers, request, member, guest, text.strip()[:600])
+        out = await run_in_threadpool(ask_papers, request, member, guest, text.strip()[:600], turn)
         if out:
             return JSONResponse(out)
     r = route(text[:20000], name, prev[:4000])
     if r.get("talk"):
-        t = await run_in_threadpool(talk, request, member, guest, text, history[:20000])
+        t = await run_in_threadpool(talk, request, member, guest, text, history[:20000], turn)
         if t and t["do"] == "limit":
             if r["do"] == "ask":
                 return JSONResponse({"state": "limit", "reply": "That is all the questions I can answer today. " + ("Family members can sign in and carry on. " if guest else "") + "You can still paste something to check, or describe an app."})
         elif t and t["do"] == "papers":
-            out = await run_in_threadpool(ask_papers, request, member, guest, t["request"] or text)
+            out = await run_in_threadpool(ask_papers, request, member, guest, t["request"] or text, turn)
             return JSONResponse(out or {"state": "reply", "reply": "I have no saved paper that I can look in for that. Attach one and say “add this to my records”.", "keep": ""})
         elif t and t["do"] == "make":
             r = {"do": "make", "text": t["request"] or text}
@@ -467,6 +477,8 @@ async def ask(request: Request, text: str = Form(""), prev: str = Form(""), hist
         event("offer", member, {"rate": out["rate"], "safe": r["values"]["safe_rate"]})
         return JSONResponse({"state": "offer", "reply": out["spoken"], "offer": out})
     kind = "make" if r["do"] == "make" else "check"
+    if TURNS.get(turn) == "stopped":
+        return JSONResponse({"state": "stopped", "reply": "Stopped."})
     if guest:
         ok, msg = guest_allow(request, kind)
         if not ok:
@@ -482,10 +494,92 @@ async def ask(request: Request, text: str = Form(""), prev: str = Form(""), hist
         req, step = {"kind": r["kind"], "text": r["text"], "file": name, "size": len(data)}, "starting a fresh computer"
         target, args = run_check, (jid, member, req)
         reply = "I am scanning it on a throwaway computer with no internet first. If it is fine, you decide whether I save it." if data and member in MEMBERS and papers.wants_saving(text) else "I am opening it on a throwaway computer, not on yours."
-    with db() as c:
-        c.execute("INSERT INTO jobs(id,kind,owner,status,step,request,created) VALUES(?,?,?,?,?,?,?)", (jid, kind, member, "running", step, json.dumps(req), now()))
+    with TURN_LOCK:
+        with db() as c:
+            c.execute("INSERT INTO jobs(id,kind,owner,status,step,request,created) VALUES(?,?,?,?,?,?,?)", (jid, kind, member, "running", step, json.dumps(req), now()))
+        halted = TURNS.get(turn) == "stopped"
+        if turn:
+            TURNS[turn] = jid
+    if halted:  # stopped in the last moment, after the job had its number
+        halt(request, job_get(jid))
+        clear_uploads(jid)
+        return JSONResponse({"state": "stopped", "reply": "Stopped."})
     threading.Thread(target=target, args=args, daemon=True).start()
     return remember_job(request, JSONResponse({"state": "job", "kind": kind, "job": jid, "reply": reply}), jid)
+
+
+# ------------------------------------------------------------------ stopping
+class Stopped(Exception):
+    pass
+
+
+TURNS, TURN_LOCK = {}, threading.Lock()  # each message sent: "stopped", or the job it started. The page picks the name, so it cannot be guessed
+
+
+def turn_name(turn):
+    turn = re.sub(r"[^A-Za-z0-9]", "", turn)[:40]
+    return "turn-" + turn if len(turn) >= 16 else ""
+
+
+def stopped(some_id):
+    with db() as c:
+        return bool(c.execute("SELECT 1 FROM jobs WHERE id=? AND status='stopped' UNION SELECT 1 FROM changes WHERE id=? AND status='stopped'", (some_id, some_id)).fetchone())
+
+
+def working_on(jid, step):
+    if not job_update(jid, step=step):
+        raise Stopped()
+
+
+def halt(request, j):
+    """Stops a running job: the model call, the test computer, then its worker clears the rest. False when it had already ended."""
+    jid = j["id"]
+    with db() as c:
+        if not c.execute("UPDATE jobs SET status='stopped', step='', finished=? WHERE id=? AND status='running'", (now(), jid)).rowcount:
+            return False
+    if j["owner"] == "guest" and j["kind"] == "make" and who(request)[1] and spend("stop-" + guest_key(request), 1, 3):  # a stopped app is not the guest's one app, three times a day
+        with db() as c:
+            c.execute("UPDATE guests SET apps=MAX(apps-1,0) WHERE key=? AND day=?", (guest_key(request), datetime.now(TZ).strftime("%Y-%m-%d")))
+    end_work(jid)
+    event(j["kind"] + "_stopped", j["owner"], {"job": jid})
+    return True
+
+
+def end_work(some_id):
+    def go():
+        svc.builder("/stop", {"job": some_id}, timeout=20)
+        for s in (f"hm-x-check-app-{some_id}", f"hm-x-check-{some_id}"):
+            _destroy(s)
+    threading.Thread(target=go, daemon=True).start()
+
+
+@app.post("/jobs/{jid}/stop")
+def stop_job(request: Request, jid: str):
+    j = job_get(jid)
+    if not j or not may_see(request, j):
+        return JSONResponse({"ok": False}, status_code=404)
+    halt(request, j)
+    return JSONResponse({"ok": True, "status": job_get(jid)["status"]})
+
+
+@app.post("/ask/stop")
+def stop_ask(request: Request, turn: str = Form("")):
+    """Stops an answer that is still being written, or the job that message has just started."""
+    turn = turn_name(turn)
+    if not turn:
+        return JSONResponse({"ok": False}, status_code=400)
+    with TURN_LOCK:
+        jid = TURNS.get(turn)
+        if not jid:
+            TURNS[turn] = "stopped"
+        for old in list(TURNS)[:-1000]:
+            del TURNS[old]
+    j = job_get(jid) if jid and jid != "stopped" else None
+    if j:
+        halt(request, j)
+    else:
+        threading.Thread(target=lambda: svc.builder("/stop", {"job": turn}, timeout=20), daemon=True).start()
+    return JSONResponse({"ok": True})
 
 
 def pick_up_jobs():
@@ -509,6 +603,13 @@ def pick_up_jobs():
         threading.Thread(target=target, args=args, daemon=True).start()
 
 
+def clear_uploads(jid):
+    """A stopped check keeps nothing that was sent."""
+    for f in os.listdir(os.path.join(DATA, "uploads")):
+        if f.startswith((jid + "_", jid + ".")):
+            os.remove(os.path.join(DATA, "uploads", f))
+
+
 def run_check(jid, member, req):
     t0 = time.time()
     keep_awake(10)
@@ -519,7 +620,7 @@ def run_check(jid, member, req):
     result = None
     try:
         S.fork(tmpl, S.latest_checkpoint(tmpl) or "v1", sprite)
-        job_update(jid, step="opening it on the throwaway computer")
+        working_on(jid, "opening it on the throwaway computer")
         inp = {"kind": kind, "sealed": sealed}
         if req.get("file"):
             S.write_file(sprite, f"/home/sprite/job/{req['file']}", open(os.path.join(DATA, "uploads", f"{jid}_{req['file']}"), "rb").read())
@@ -541,7 +642,8 @@ def run_check(jid, member, req):
         result = {"verdict": {"level": "unknown", "reasons": ["the check could not run"]}, "error": str(e)[:300]}
     finally:
         threading.Thread(target=lambda: _destroy(sprite), daemon=True).start()
-    job_update(jid, step="writing the answer")
+    if not job_update(jid, step="writing the answer"):
+        return clear_uploads(jid)
     words = result.pop("text_read", "") or ""
     pages = [str(p) for p in result.pop("pages_text", None) or ([words] if words.strip() else [])]
     sha = result.pop("sha256", None)
@@ -560,7 +662,8 @@ def run_check(jid, member, req):
     result["seconds_total"] = round(time.time() - t0, 1)
     result["sprite"] = sprite
     result["sealed"] = sealed
-    job_update(jid, status="done", result=result, finished=now(), seconds=result["seconds_total"])
+    if not job_update(jid, status="done", result=result, finished=now(), seconds=result["seconds_total"]):
+        return clear_uploads(jid)
     event("check", member, {"kind": kind, "level": result["verdict"]["level"], "job": jid}, result["seconds_total"])
     memory_store(jid, kind, result, member, words)
     if result["verdict"]["level"] == "danger" and member in ("dad", "mum"):
@@ -592,7 +695,7 @@ def passages_for(member, query, mine=None):
     return [{**h, "title": mine[h["paper"]]["title"]} for h in svc.find_passages(sorted({p["owner"] for p in mine.values()}), query) if h["paper"] in mine] if mine else []
 
 
-def ask_papers(request, member, guest, question):
+def ask_papers(request, member, guest, question, turn=""):
     """Pinecone finds the passages, the model reads only those, and code keeps an answer only if its quotes are really there."""
     mine = papers_for(member)
     if not mine:
@@ -602,7 +705,7 @@ def ask_papers(request, member, guest, question):
     t0, found = time.time(), passages_for(member, question, mine)[:7]
     if not found:
         return {"state": "reply", "reply": "I could not search your papers just now. Please try again in a minute.", "keep": ""}
-    st, d = svc.builder("/answer", {"question": question, "passages": [{"title": p["title"], "page": p["page"], "text": p["text"]} for p in found], "today": now()[:10]}, timeout=60)
+    st, d = svc.builder("/answer", {"question": question, "passages": [{"title": p["title"], "page": p["page"], "text": p["text"]} for p in found], "today": now()[:10], "job": turn}, timeout=60)
     if st != 200 or not str(d.get("answer") or "").strip():
         return {"state": "reply", "reply": "I found the right papers but could not read them just now. Please try again in a minute.", "keep": ""}
     quotes = papers.true_quotes(d, found)
@@ -1158,9 +1261,9 @@ def browser_test(tester, files, web, data_from=None):
     return errs, shot, look
 
 
-def look_over(spec, look):
+def look_over(spec, look, job=""):
     """The builder looks at the tested screens. Only plain breakage comes back, and no answer counts as nothing wrong."""
-    st, d = svc.builder("/look", {"spec": {k: spec.get(k) for k in ("title", "plan", "audience", "style", "design")}, "image": look}, timeout=90)
+    st, d = svc.builder("/look", {"spec": {k: spec.get(k) for k in ("title", "plan", "audience", "style", "design")}, "image": look, "job": job}, timeout=90)
     seen = d.get("broken") if st == 200 and isinstance(d, dict) else None
     return ["looking at the screens: " + str(x)[:300] for x in seen[:4]] if isinstance(seen, list) else []
 
@@ -1178,7 +1281,7 @@ P"""
 def build(spec, target, version, owner, tid, step, previous=None, change=None):
     """Writes one version onto the target Sprite and tests it, with up to two repairs. Returns (files, attempts, picture)."""
     opened = spec["engine"] == "open"
-    body = {"spec": spec, "kit_doc": OPEN_DOC if opened else KIT_DOC}
+    body = {"job": tid, "spec": spec, "kit_doc": OPEN_DOC if opened else KIT_DOC}
     if previous:
         body.update({"previous": previous, "change": change})
     step("writing the app")
@@ -1206,7 +1309,7 @@ def build(spec, target, version, owner, tid, step, previous=None, change=None):
                 if not errs and look and not looked and attempt < 2:
                     looked = True
                     step("looking over the finished screens")
-                    errs = look_over(spec, look)
+                    errs = look_over(spec, look, tid)
                     if errs:  # it works, so it is kept in case the touch-up goes wrong
                         best = (json.loads(json.dumps(files)), shot)
                         event("look", owner, {"job": tid, "saw": errs})
@@ -1232,7 +1335,7 @@ def build(spec, target, version, owner, tid, step, previous=None, change=None):
                 break
             attempt += 1
             step(f"a check failed, asking the builder to fix it ({attempt} of 2)")
-            fix = {"spec": spec, "kit_doc": body["kit_doc"], "files": files, "errors": "\n".join(errs)}
+            fix = {"job": tid, "spec": spec, "kit_doc": body["kit_doc"], "files": files, "errors": "\n".join(errs)}
             if image:
                 fix["image"] = image
             st, fixed = svc.builder("/page-repair" if opened else "/repair", fix, timeout=1200)
@@ -1259,7 +1362,7 @@ def run_make(jid, owner, text, gkey=None):
     try:
         with db() as c:
             existing = [f"{r['title']}: {r['description']}" for r in c.execute("SELECT title, description FROM apps WHERE owner=?", (owner,))]
-        st, spec = svc.builder("/spec", {"request": text, "owner": MEMBERS.get(owner, {}).get("name", "a guest"), "profile": profile_text(owner), "existing": existing})
+        st, spec = svc.builder("/spec", {"job": jid, "request": text, "owner": MEMBERS.get(owner, {}).get("name", "a guest"), "profile": profile_text(owner), "existing": existing})
         if st != 200:
             raise Plain(spec.get("error")) if st == 422 else RuntimeError("the builder could not understand the request: " + json.dumps(spec)[:200])
         settle_plan(spec, owner, text)
@@ -1269,30 +1372,37 @@ def run_make(jid, owner, text, gkey=None):
                 slug = f"{slug}-{jid[:4]}"
         full = f"{owner}-{slug}" if owner in MEMBERS else f"guest-{slug}-{jid[:8]}"  # guests open apps by address, so it must not be guessable
         sprite = app_sprite_name(owner, slug) if owner in MEMBERS else f"hm-x-app-guest-{jid[:8]}-{slug}"[:60]
-        job_update(jid, step=f"forking a sealed computer for '{spec.get('title')}'")
+        working_on(jid, f"forking a sealed computer for '{spec.get('title')}'")
         os.makedirs(os.path.join(DATA, "building"), exist_ok=True)
         open(note, "w").write(sprite)  # so a restart can clear a half-made computer
         tmpl = template_for(owner, spec["needs_docs"])
         S.fork(tmpl, S.latest_checkpoint(tmpl) or "v1", sprite)
         start_app_service(sprite, owner, spec["needs_docs"], spec["web"])  # a computer that cannot be set up is found now, not after the writing
-        files, attempts, shot = build(spec, sprite, "v1", owner, jid, lambda t: job_update(jid, step=t))
+        files, attempts, shot = build(spec, sprite, "v1", owner, jid, lambda t: working_on(jid, t))
         S.checkpoint(sprite, "v1", "first working version")
         expires = (datetime.now(TZ) + timedelta(hours=GUEST_APP_TTL_HOURS)).isoformat(timespec="seconds") if owner == "guest" else None
         about = files["about"]
-        with db() as c:
+        res = {"slug": full, "sprite": sprite, "title": about["title"], "attempts": attempts, "seconds": round(time.time() - t0, 1), "web": spec["web"], "ai": spec["ai"], "cannot": str(spec.get("cannot") or "")[:300]}
+        if shot:
+            open(os.path.join(DATA, "shots", jid + ".jpg"), "wb").write(base64.b64decode(shot))
+            res["shot"] = f"/shot/{jid}"
+        with db() as c:  # in one step, so an app is either stopped or finished, never both
+            if not c.execute("UPDATE jobs SET status='done', result=?, finished=?, seconds=? WHERE id=? AND status!='stopped'", (json.dumps(res), now(), res["seconds"], jid)).rowcount:
+                raise Stopped()
             c.execute("INSERT INTO apps(slug,sprite,owner,title,description,needs_docs,current,versions,created,expires,plan) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
                       (full, sprite, owner, about["title"], about["description"], int(spec["needs_docs"]), "v1", 1, now(), expires, json.dumps(spec)))
         try:
             svc.remember(owner, "app-" + full, f"app {spec.get('title')}: {spec.get('description')}", {"kind": "app", "owner": owner, "level": "clear", "when": now()[:10]})
         except Exception:
             pass
-        res = {"slug": full, "sprite": sprite, "title": about["title"], "attempts": attempts, "seconds": round(time.time() - t0, 1), "web": spec["web"], "ai": spec["ai"], "cannot": str(spec.get("cannot") or "")[:300]}
-        if shot:
-            open(os.path.join(DATA, "shots", jid + ".jpg"), "wb").write(base64.b64decode(shot))
-            res["shot"] = f"/shot/{jid}"
-        job_update(jid, status="done", result=res, finished=now(), seconds=res["seconds"])
         event("make", owner, res, res["seconds"])
     except Exception as e:
+        if stopped(jid):  # its owner pressed Stop, so there is nothing to report, only the half-built computer to remove
+            if os.path.exists(os.path.join(DATA, "shots", jid + ".jpg")):
+                os.remove(os.path.join(DATA, "shots", jid + ".jpg"))
+            if sprite:
+                threading.Thread(target=lambda: _destroy(sprite), daemon=True).start()
+            return
         no_model = "model error" in str(e)
         if gkey:  # a failed build does not use up the guest's one app
             with db() as c:
@@ -1693,13 +1803,17 @@ def run_change(cid, a, text):
     sprite, slug, owner = a["sprite"], a["slug"], a["owner"]
     n = int(a["versions"]) + 1
     preview = f"{sprite[:48]}-pv{n}-{cid[:4]}"
+
+    def step(_):
+        if stopped(cid):
+            raise Stopped()
     try:
         S.checkpoint(sprite, f"pre-v{n}-{cid[:4]}", "before change " + cid)
         S.fork(sprite, f"pre-v{n}-{cid[:4]}", preview)
         refresh_kit(preview)
         prev = read_version(sprite, a["current"])
         plan = {**prev["about"], "engine": "open" if prev["page_html"] else "records"}
-        st, spec = svc.builder("/spec", {"request": text, "owner": MEMBERS.get(owner, {}).get("name", "a guest"), "profile": profile_text(owner), "current": plan})
+        st, spec = svc.builder("/spec", {"job": cid, "request": text, "owner": MEMBERS.get(owner, {}).get("name", "a guest"), "profile": profile_text(owner), "current": plan})
         if st != 200:
             raise Plain(spec.get("error")) if st == 422 else RuntimeError("the builder could not understand the change: " + json.dumps(spec)[:200])
         if prev["page_html"]:
@@ -1710,15 +1824,17 @@ def run_change(cid, a, text):
         if owner in MEMBERS and not spec["needs_docs"]:  # sites the member named earlier stay
             spec["web"] = list(dict.fromkeys(spec["web"] + (plan.get("web") or [])))[:16]
         spec["title"] = a["title"]
-        files, _, _ = build(spec, preview, f"v{n}", owner, cid, lambda t: None, previous=prev, change=text)
+        files, _, _ = build(spec, preview, f"v{n}", owner, cid, step, previous=prev, change=text)
         S.write_file(preview, "/home/sprite/app/pending.json", json.dumps(files))
         with db() as c:
-            c.execute("UPDATE changes SET status='ready', preview=?, version=?, plan=? WHERE id=?", (preview, f"v{n}", json.dumps(spec), cid))
+            if not c.execute("UPDATE changes SET status='ready', preview=?, version=?, plan=? WHERE id=? AND status='building'", (preview, f"v{n}", json.dumps(spec), cid)).rowcount:
+                raise Stopped()
         event("change_ready", owner, {"slug": slug, "version": f"v{n}"})
     except Exception as e:
-        with db() as c:
-            c.execute("UPDATE changes SET status='failed', error=? WHERE id=?", (plain(e, "making this change"), cid))
-        event("change_failed", owner, {"slug": slug, "error": str(e)[:300]})
+        if not stopped(cid):
+            with db() as c:
+                c.execute("UPDATE changes SET status='failed', error=? WHERE id=?", (plain(e, "making this change"), cid))
+            event("change_failed", owner, {"slug": slug, "error": str(e)[:300]})
         threading.Thread(target=lambda: _destroy(preview), daemon=True).start()
 
 
@@ -1740,6 +1856,18 @@ def change_page(request: Request, slug: str, cid: str):
     if not a or not ch:
         return render("message.html", request, title="Not your app", text=NOT_YOURS)
     return render("change.html", request, app=a, change=dict(ch))
+
+
+@app.post("/apps/{slug}/change/{cid}/stop")
+def stop_change(request: Request, slug: str, cid: str):
+    a = own_app(request, slug)
+    if a:
+        with db() as c:
+            halted = c.execute("UPDATE changes SET status='stopped', decided=? WHERE id=? AND slug=? AND status='building'", (now(), cid, slug)).rowcount
+        if halted:
+            end_work(cid)
+            event("change_stopped", who(request)[0], {"slug": slug})
+    return RedirectResponse(f"/apps/{slug}/change/{cid}", status_code=303)
 
 
 @app.get("/changes/{cid}.json")
@@ -1895,7 +2023,7 @@ def handon(request: Request, slug: str, to: str = Form("guest")):
 
 # ------------------------------------------------------------------ board (admin)
 KIND_WORDS = {"url": "link", "email": "email", "file": "file", "qr": "QR code", "photo": "picture", "apk": "phone app", "offer": "money offer", "text": "message"}
-EVENT_WORDS = {"make": "made an app", "make_failed": "asked for an app that could not be built", "check": "checked something", "offer": "checked a money offer", "signin": "signed in", "change_ready": "tried a change on a copy",
+EVENT_WORDS = {"make": "made an app", "make_failed": "asked for an app that could not be built", "make_stopped": "stopped an app before it was finished", "change_stopped": "stopped a change before it was finished", "check": "checked something", "offer": "checked a money offer", "signin": "signed in", "change_ready": "tried a change on a copy",
                "change_kept": "kept a change", "change_rejected": "turned down a change", "change_failed": "asked for a change that did not work", "undo": "undid a change", "restore": "went back to last night’s copy", "handon": "gave a copy of an app",
                "delete": "deleted an app", "alert": "was sent something dangerous, and the admin was told"}
 
@@ -1916,7 +2044,7 @@ def board(request: Request):
     with db() as c:
         apps = [dict(r) for r in c.execute("SELECT * FROM apps WHERE owner NOT IN ('guest','sample') ORDER BY owner, created")]
         week = (datetime.now(TZ) - timedelta(days=7)).isoformat()
-        checks = [dict(r) for r in c.execute("SELECT id, kind, owner, status, result, created, seconds FROM jobs WHERE kind='check' AND created>? ORDER BY created DESC", (week,))]
+        checks = [dict(r) for r in c.execute("SELECT id, kind, owner, status, result, created, seconds FROM jobs WHERE kind='check' AND status!='stopped' AND created>? ORDER BY created DESC", (week,))]
         events = [dict(r) for r in c.execute("SELECT * FROM events ORDER BY id DESC LIMIT 40")]
     for a in apps:
         st, d = svc.http("GET", svc.app_url(a["sprite"]) + "/elvin/summary", timeout=20)

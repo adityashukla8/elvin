@@ -17,6 +17,7 @@ POST /look      {spec, image}                            -> {broken: [str]}  a l
 POST /narrate   {facts}                                  -> {text}
 POST /fields    {transcript, fields:[{name,label,type}]} -> {values}
 POST /offer     {text}                                   -> {pay, years_paying, get, years_total, promised_rate}
+POST /stop      {job}                                    -> ends the model calls that were sent with this job
 GET  /health
 Standard library only. Model calls go to the Claude connector gateway, found with sprite-env.
 """
@@ -29,6 +30,20 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import formats
 
 MODEL = os.environ.get("MODEL_NAME", "claude-sonnet-5-6")
+
+
+STOPPED, ON = {}, threading.local()  # work a person stopped, and the job the current thread works for
+
+
+def stop(job):
+    for old in [j for j, t in list(STOPPED.items()) if time.time() - t > 7200]:
+        STOPPED.pop(old, None)
+    STOPPED[job] = time.time()
+
+
+def go_on():
+    if getattr(ON, "job", "") in STOPPED:
+        raise RuntimeError("stopped by the person who asked")
 
 
 def gateways():
@@ -53,12 +68,14 @@ def ask(system, user, max_tokens=4000, json_only=False, effort="medium", image=N
     body = {"model": MODEL, "max_tokens": max_tokens, "stream": True, "output_config": {"effort": effort}, "system": system, "messages": [{"role": "user", "content": content}]}
     error = "model error: no connector is reachable"
     for provider, gw in gateways():
+        go_on()
         req = Request(gw + "/v1/messages", data=json.dumps(body).encode(), method="POST",
                       headers={"content-type": "application/json", "anthropic-version": "2023-06-01"})
         text, stop = [], None
         try:
             with urlopen(req, timeout=180) as r:
                 for line in r:
+                    go_on()  # leaving here closes the line to the model, so it stops writing
                     if not line.startswith(b"data:"):
                         continue
                     ev = json.loads(line[5:])
@@ -346,9 +363,10 @@ class H(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("content-type", "application/json")
         self.end_headers()
-        box, t0 = {}, time.time()
+        box, t0, job = {}, time.time(), getattr(ON, "job", "")
 
         def run():
+            ON.job = job
             try:
                 box["out"] = work()
             except Exception as e:
@@ -373,8 +391,11 @@ class H(BaseHTTPRequestHandler):
             body = json.loads(self.rfile.read(n) or b"{}")
         except Exception:
             return self._send(400, {"error": "bad json"})
-        t0 = time.time()
+        t0, ON.job = time.time(), str(body.get("job") or "")
         try:
+            if self.path == "/stop":
+                stop(ON.job)
+                return self._send(200, {"ok": True})
             if self.path == "/spec":
                 existing = "\n".join(f"- {e}" for e in body.get("existing", [])) or "- none"
                 who = f"Member: {body.get('owner','family member')}\nWhat they told us about themselves: {body.get('profile') or 'nothing yet'}\n"
