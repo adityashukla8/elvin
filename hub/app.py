@@ -1386,7 +1386,7 @@ def read_pass(token):
 
 def open_frame(request, kind, ref, member, title, back):
     base = f"{PUBLIC_URL or str(request.base_url).rstrip('/')}/x/{app_pass(kind, ref, member)}/"
-    r = render("frame.html", request, src=base, title=title, back=back, sandbox=openpage.SANDBOX, allow=openpage.ALLOW)
+    r = render("frame.html", request, src=base, title=title, back=back, sandbox=openpage.SANDBOX, allow=openpage.ALLOW, sample=member.startswith("v-"))
     # the frame may show this one app and nothing else, so the page inside cannot send itself elsewhere
     r.headers["Content-Security-Policy"] = f"default-src 'none'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self'; frame-src {base}; base-uri 'none'; form-action 'none'; frame-ancestors 'self'"
     r.headers["Referrer-Policy"] = "no-referrer"
@@ -1404,7 +1404,22 @@ def spend(slug, n, most):
         return bool(c.execute("UPDATE ai_use SET n=n+? WHERE slug=? AND day=? AND n+?<=?", (n, slug, day, n, most)).rowcount)
 
 
-def app_speak(a, body):
+# A public sample is open to everyone, so its AI and voice are counted twice: for each visitor over all samples, and for the sample itself.
+SAMPLE_AI, SAMPLE_AI_EACH, SAMPLE_VOICE, SAMPLE_VOICE_EACH = 45, 9, 30000, 6000
+
+
+def spend_app(a, n, ip, voice=False):
+    """None when this use is within today's limits, or the words to show."""
+    slug = ("voice:" if voice else "") + a["slug"]
+    if a["owner"] != "sample":
+        most = (12000 if a["owner"] == "guest" else 60000) if voice else (15 if a["owner"] == "guest" else 80)
+        return None if spend(slug, n, most) else "This app has used its reading aloud for today." if voice else "This app has used its AI for today. It works again tomorrow."
+    if not spend(("try-voice-" if voice else "try-") + (ip or "?"), n, SAMPLE_VOICE_EACH if voice else SAMPLE_AI_EACH):
+        return "You have used today's tries of the samples. What is already made still opens. Ask Elvin for an app of your own."
+    return None if spend(slug, n, SAMPLE_VOICE if voice else SAMPLE_AI) else "This sample has been used a lot today, so it cannot make new things until tomorrow. What is already made still opens."
+
+
+def app_speak(a, body, ip=None):
     """Reads text aloud for an app. A recording is kept, so the same words are only ever made once."""
     d = json.loads(body or b"{}")
     text, voice = re.sub(r"\s+", " ", str(d.get("text") or "")).strip()[:1800], svc.VOICES.get(str(d.get("lang") or "en")[:2].lower())
@@ -1412,8 +1427,9 @@ def app_speak(a, body):
         return 404, b'{"error":"There is no voice for that."}', "application/json"
     p = os.path.join(DATA, "audio", hashlib.sha256(f"{voice}|{text}".encode()).hexdigest()[:24] + ".mp3")
     if not os.path.exists(p):
-        if not spend("voice:" + a["slug"], len(text), 12000 if a["owner"] == "guest" else 60000):
-            return 429, b'{"error":"This app has used its reading aloud for today."}', "application/json"
+        no = spend_app(a, len(text), ip, voice=True)
+        if no:
+            return 429, json.dumps({"error": no}).encode(), "application/json"
         b = svc.speak(text, voice)
         if not b:
             return 503, b'{"error":"The voice did not answer."}', "application/json"
@@ -1421,14 +1437,27 @@ def app_speak(a, body):
     return 200, open(p, "rb").read(), "audio/mpeg"
 
 
-def app_make(a, d, prompt, image=None):
+def kept_answer(a, d, prompt, image):
+    """Where a sample keeps an answer, so the same request from the next visitor is quick and costs nothing. Other apps keep none."""
+    if a["owner"] != "sample" or image:
+        return None
+    return os.path.join(DATA, "answers", hashlib.sha256(json.dumps([a["slug"], prompt, d.get("shape")], sort_keys=True).encode()).hexdigest()[:32] + ".json")
+
+
+def app_make(a, d, prompt, image=None, ip=None):
     """Starts one answer in a shape the app chose."""
     if len(json.dumps(d["shape"])) > 6000:
         return 400, {"error": "The shape of the answer is too long."}
-    if sum(1 for j in AI_JOBS.values() if j["slug"] == a["slug"] and not j.get("out")) >= 2:
-        return 429, {"error": "Two things are already being made. Wait for one to finish."}
-    if not spend(a["slug"], 3 if re.search(r'"@(model|scenes|play)', json.dumps(d["shape"])) else 1, 15 if a["owner"] == "guest" else 80):
-        return 429, {"error": "This app has used its AI for today. It works again tomorrow."}
+    keep = kept_answer(a, d, prompt, image)
+    if keep and os.path.exists(keep):
+        jid = uuid.uuid4().hex
+        AI_JOBS[jid] = {"slug": a["slug"], "at": time.time(), "out": (200, {"data": json.load(open(keep, encoding="utf-8"))})}
+        return 200, {"job": jid}
+    if sum(1 for j in AI_JOBS.values() if j["slug"] == a["slug"] and not j.get("out")) >= (4 if a["owner"] == "sample" else 2):
+        return 429, {"error": "Several people are making things here. Try again in a minute." if a["owner"] == "sample" else "Two things are already being made. Wait for one to finish."}
+    no = spend_app(a, 3 if re.search(r'"@(model|scenes|play)', json.dumps(d["shape"])) else 1, ip)
+    if no:
+        return 429, {"error": no}
     for k in [k for k, j in AI_JOBS.items() if j["at"] < time.time() - 1800]:
         AI_JOBS.pop(k, None)
     jid = uuid.uuid4().hex
@@ -1437,6 +1466,11 @@ def app_make(a, d, prompt, image=None):
     def work():
         try:
             st, out = svc.builder("/assist", {"title": a["title"], "prompt": prompt, "shape": d["shape"], "image": image, "reader": openpage.reader(json.loads(a.get("plan") or "{}"))}, timeout=600)
+            if st == 200 and keep:
+                os.makedirs(os.path.dirname(keep), exist_ok=True)
+                with open(keep + jid, "w", encoding="utf-8") as f:
+                    json.dump(out["data"], f)
+                os.replace(keep + jid, keep)
             job["out"] = (200, {"data": out["data"]}) if st == 200 else (502, {"error": out.get("error") if st == 422 else "That could not be made this time. Try again, or say it another way."})
         except Exception:
             job["out"] = (502, {"error": "That could not be made this time. Try again."})
@@ -1445,7 +1479,7 @@ def app_make(a, d, prompt, image=None):
     return 200, {"job": jid}
 
 
-def app_ai(a, body, job=None):
+def app_ai(a, body, job=None, ip=None):
     """The AI inside an app. The app never holds a key: the hub asks, and counts."""
     if job:
         j = AI_JOBS.get(job)
@@ -1463,9 +1497,10 @@ def app_ai(a, body, job=None):
             return 400, {"error": "That picture could not be read."}
         image = m.group(1)
     if d.get("shape"):
-        return app_make(a, d, prompt, image)
-    if not spend(a["slug"], 1, 15 if a["owner"] == "guest" else 80):
-        return 429, {"error": "This app has used its AI for today. It works again tomorrow."}
+        return app_make(a, d, prompt, image, ip)
+    no = spend_app(a, 1, ip)
+    if no:
+        return 429, {"error": no}
     st, out = svc.builder("/assist", {"title": a["title"], "prompt": prompt, "json": bool(d.get("json")), "image": image, "reader": openpage.reader(json.loads(a.get("plan") or "{}"))}, timeout=120)
     return (200, out) if st == 200 else (502, {"error": "The AI did not answer. Try again in a minute."})
 
@@ -1513,7 +1548,7 @@ def send_reminders():
     return sent
 
 
-def open_app_call(token, method, path, query, body, ctype):
+def open_app_call(token, method, path, query, body, ctype, ip=None):
     who_ = None
     try:
         who_ = read_pass(token)
@@ -1522,11 +1557,12 @@ def open_app_call(token, method, path, query, body, ctype):
     if not who_:
         return 403, b'{"error":"This page has expired. Go back and open the app again."}', "application/json"
     a, sprite, plan, live, member = who_
-    if method == "POST" and a["owner"] == "sample":
+    visitor = member[2:] if a["owner"] == "sample" and re.fullmatch(r"v-[0-9a-f]{16}", member) else None
+    if method == "POST" and a["owner"] == "sample" and (not visitor or path == "api/remind"):
         return 403, b'{"error":"This is a sample, so nothing is saved. Ask Elvin to make one for you."}', "application/json"
     if path == "api/speak" and method == "POST":
         try:
-            return app_speak(a, body) if plan.get("voice") else (403, b'{"error":"This app was not made to read aloud. Ask Elvin to add it."}', "application/json")
+            return app_speak(a, body, ip) if plan.get("voice") else (403, b'{"error":"This app was not made to read aloud. Ask Elvin to add it."}', "application/json")
         except (ValueError, TypeError, AttributeError):
             return 400, b'{"error":"That did not work."}', "application/json"
     if path in ("api/ai", "api/remind"):
@@ -1534,11 +1570,11 @@ def open_app_call(token, method, path, query, body, ctype):
             st, out = 403, {"error": "This app was not made with that. Ask Elvin to add it."}
         else:
             try:
-                st, out = app_ai(a, body, parse_qs(query).get("job", [None])[0] if method == "GET" else None) if path == "api/ai" else app_remind(a, member, method, body, bool(live))
+                st, out = app_ai(a, body, parse_qs(query).get("job", [None])[0] if method == "GET" else None, ip) if path == "api/ai" else app_remind(a, member, method, body, bool(live))
             except (ValueError, TypeError, AttributeError):
                 st, out = 400, {"error": "That did not work."}
         return st, json.dumps(out).encode(), "application/json"
-    st, data, kind = svc.fetch(method, svc.app_url(sprite) + "/" + quote(path) + (("?" + query) if query else ""), body if method == "POST" else None, {"content-type": ctype}, timeout=95)
+    st, data, kind = svc.fetch(method, svc.app_url(sprite) + "/" + quote(path) + (("?" + query) if query else ""), body if method == "POST" else None, {"content-type": ctype, **({"x-elvin-visitor": visitor} if visitor else {})}, timeout=95)
     if st == 0:
         return 503, b'{"error":"The app is waking up. Try again in a few seconds."}', "application/json"
     return st, data, kind
@@ -1553,7 +1589,7 @@ async def open_app(request: Request, token: str, path: str):
         body += part
         if len(body) > 13 * 1024 * 1024:
             return JSONResponse({"error": "Files can be up to 12 MB."}, status_code=413, headers={"Access-Control-Allow-Origin": "*"})
-    st, data, kind = await run_in_threadpool(open_app_call, token, request.method, path, request.url.query, body, request.headers.get("content-type", "text/plain"))
+    st, data, kind = await run_in_threadpool(open_app_call, token, request.method, path, request.url.query, body, request.headers.get("content-type", "text/plain"), guest_key(request))
     prefix = f"{PUBLIC_URL or str(request.base_url).rstrip('/')}/x/{token}/"
     # no cookies are ever read here, so letting the cookie-less frame read the answer gives nothing away
     return Response(content=data, status_code=st, headers={"content-type": kind, "Content-Security-Policy": openpage.csp(prefix), "Access-Control-Allow-Origin": "*", "Referrer-Policy": "no-referrer",
@@ -1568,6 +1604,12 @@ async def app_proxy(request: Request, slug: str, path: str):
         return RedirectResponse(f"/a/{slug}/?msg=" + quote("This is a sample, so nothing is saved. Ask Elvin to make one for you."), status_code=303)
     if not a:
         return render("message.html", request, title="Not your app", text="Only the member who asked for this app, and the family admin, can open it.")
+    if a["owner"] == "sample" and a.get("plan"):  # everyone who opens a sample works on their own copy of its entries
+        seen = request.cookies.get("elvin_v", "")
+        visitor = seen if re.fullmatch(r"[0-9a-f]{16}", seen) else secrets.token_hex(8)
+        page = await proxy_page(request, a["sprite"], path, f"/a/{slug}", ("a", slug, "v-" + visitor, a["title"], "/#apps"))
+        page.set_cookie("elvin_v", visitor, max_age=2 * 86400, httponly=True, samesite="lax", secure=PUBLIC_URL.startswith("https"))
+        return page
     page = await proxy_page(request, a["sprite"], path, f"/a/{slug}", ("a", slug, member, a["title"], "/try"))
     if a["owner"] == "sample" and b'<span class="who">' in (page.body or b""):  # say it before they type, not after
         return Response(content=page.body.replace(b'<span class="who">', b'<span class="who">Sample for ', 1), status_code=page.status_code, media_type="text/html; charset=utf-8", headers=APP_HEADERS)

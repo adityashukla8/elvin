@@ -12,6 +12,7 @@ import os
 import re
 import secrets
 import socket
+import shutil
 import sqlite3
 import threading
 import time
@@ -39,6 +40,8 @@ TESTING = os.environ.get("ELVIN_TEST") == "1"
 FILES_DIR = os.path.join(DATA_DIR, "files")
 HERE = os.path.dirname(os.path.abspath(__file__))
 MAX_FILE = 12 * 1024 * 1024
+VISITORS = os.environ.get("VISITORS") == "1"   # a public sample: everyone who opens it gets a private copy of its entries
+_WHO, _VISIT_LOCK = threading.local(), threading.Lock()
 MAX_FILES_TOTAL = 400 * 1024 * 1024
 
 FIELD_TYPES = {"text", "number", "money", "date", "bool", "choice", "note"}
@@ -79,6 +82,27 @@ def parse_date(s):
 def days_until(s):
     d = parse_date(s)
     return (d - _dt.date.today()).days if d else None
+
+
+def visitor_db(who):
+    """This visitor's own copy of the saved entries, made on their first visit and dropped two days after their last."""
+    root = os.path.join(DATA_DIR, "visitors")
+    home = os.path.join(root, who)
+    path = os.path.join(home, "app.db")
+    with _VISIT_LOCK:
+        if not os.path.exists(path):
+            os.makedirs(home, exist_ok=True)
+            seen = sorted((os.path.getmtime(os.path.join(root, d)), d) for d in os.listdir(root) if d != who)
+            for n, (at, d) in enumerate(seen):
+                if at < time.time() - 2 * 86400 or n < len(seen) - 400:
+                    shutil.rmtree(os.path.join(root, d), ignore_errors=True)
+            a, b = sqlite3.connect(DB_PATH), sqlite3.connect(path + ".new")
+            a.backup(b)
+            a.close()
+            b.close()
+            os.replace(path + ".new", path)
+        os.utime(home)
+    return path
 
 
 class Table:
@@ -712,7 +736,8 @@ class App:
         return deco
 
     def db(self):
-        c = sqlite3.connect(DB_PATH)
+        who = getattr(_WHO, "id", None)
+        c = sqlite3.connect(visitor_db(who) if who else DB_PATH, timeout=15)
         c.isolation_level = None
         c.execute("PRAGMA journal_mode=WAL")
         return _Conn(c)
@@ -836,8 +861,12 @@ class App:
                 raise ValueError("That address is not a picture, sound or video.")
             return 200, ctype, data
         if what == "upload" and method == "POST":
+            if getattr(_WHO, "id", None):
+                raise ValueError("This is a sample, so it does not keep files. Ask Elvin for an app of your own.")
             return self._save_file(query.get("type", ""), body)
         d = json.loads(body or b"{}") if method == "POST" else {}
+        if getattr(_WHO, "id", None) and method == "POST" and (what == "kv" or what.startswith("t/")) and d.get("op") != "remove" and os.path.getsize(visitor_db(_WHO.id)) > 6_000_000:
+            raise ValueError("This sample is full. Remove something first, or ask Elvin for an app of your own.")
         if what.startswith("t/"):
             t = self.tables.get(what[2:])
             if not t:
@@ -920,6 +949,8 @@ class App:
                 n = int(self.headers.get("content-length") or 0)
                 body = self.rfile.read(n) if n else b""
                 base = self.headers.get("x-elvin-base", "")
+                who = self.headers.get("x-elvin-visitor", "")
+                _WHO.id = who if VISITORS and re.fullmatch(r"[0-9a-f]{16}", who) else None
                 try:
                     out = app.handle_open(method, self.path, body) if app.page_path else None
                     code, ctype, data = out or app.handle(method, self.path, body, base)

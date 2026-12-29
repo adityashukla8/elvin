@@ -177,6 +177,43 @@ c.commit(); print("listed")
 P""", timeout_ms=20000)["stdout"])
 
 
+# Public copies of apps Elvin built for the family: (the app it is copied from, who a stranger's copy speaks to).
+OPEN_SAMPLES = {
+    "globe": ("son-world-art-globe", "A curious adult exploring art from around the world"),
+    "volcano": ("son-tap-discover-3d", "A small child, about 3 to 6, with a grown-up helping to type"),
+    "timeline": ("dad-history-timeline", "An adult who is curious about history"),
+    "watch": ("mum-paste-and-watch", "An adult who wants to grasp long or tricky text quickly"),
+}
+
+
+def open_samples():
+    """Copies of family apps that anyone can open. The family's own app is only read. Every visitor gets a private copy of the entries, see VISITORS in the kit."""
+    ask = lambda code: S.exec("hm-hub", "python3 - <<'P'\nimport json, sqlite3\nc = sqlite3.connect('/home/sprite/hub/data/hub.db', timeout=20)\n" + code + "\nP", timeout_ms=30000)["stdout"]
+    have = {r[0]: r for r in json.loads(ask("print(json.dumps([list(r) for r in c.execute('SELECT slug, sprite, title, description, current, plan FROM apps')]))"))}
+    for n, (source, reader) in OPEN_SAMPLES.items():
+        _, src, title, about, current, plan = have[source]
+        plan = json.loads(plan)
+        assert not plan.get("needs_docs"), source + " reads documents, so it is never made public"
+        plan["audience"]["who"], plan["remind"] = reader, False
+        sp = f"hm-x-app-sample-{n}"
+        if not S.exists(sp):
+            S.checkpoint(src, comment="for the public sample")
+            S.fork(src, S.latest_checkpoint(src), sp)
+        S.set_labels(sp, OWNERS["guest"])
+        S.set_policy(sp, [{"domain": h, "action": "allow"} for h in plan.get("web") or []] + S.DENY_ALL)
+        push_kit(sp, "/home/sprite/app/kit")
+        S.exec(sp, "python3 -c \"import sqlite3; c = sqlite3.connect('/home/sprite/app/data/app.db'); c.execute('DROP TABLE IF EXISTS bills'); c.commit(); c.execute('VACUUM')\"; rm -rf /home/sprite/app/data/visitors", timeout_ms=30000)
+        own(sp, "/home/sprite/app")
+        S.put_service(sp, "http", 8080, shell="python3 /home/sprite/app/kit/serve.py", env={"APP_DIR": "/home/sprite/app", "PORT": "8080", "OWNER": "Guest", "CURRENCY": E.get("CURRENCY", "₹"), "WEB_HOSTS": ",".join(plan.get("web") or []), "VISITORS": "1"}, description="Elvin sample app")
+        S.restart_service(sp, "http")
+        S.set_spend_limit(sp, E.get("SAMPLE_SPEND_LIMIT", "0.40"))
+        assert wait_http(S, sp, 8080, "/elvin/about"), sp + " did not start"
+        S.checkpoint(sp, comment="sample " + time.strftime("%Y%m%d%H%M"))
+        row = json.dumps([f"sample-{n}", sp, title, about, current, json.dumps(plan)])
+        S.write_file("hm-hub", "/tmp/sample.json", row)
+        print("sample", sp, ask("c.execute(\"INSERT OR REPLACE INTO apps(slug,sprite,owner,title,description,needs_docs,current,versions,plan,created) SELECT ?,?,'sample',?,?,0,?,1,?,datetime('now')\", json.load(open('/tmp/sample.json'))); c.commit(); print('listed')").strip())
+
+
 def services():
     ensure("hm-builder", ["hm-builder"], E.get("BUILDER_SPEND_LIMIT", "0.75"))
     for f in ("server.py", "formats.py"):
