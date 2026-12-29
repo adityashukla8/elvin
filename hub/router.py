@@ -122,7 +122,7 @@ def check_path(path, tables):
 
 ORDER = re.compile(r"^\W*(hey elvin\W*|please\W+|can you\W+|could you\W+|will you\W+|i want you to\W+)*(make|build|create|design)\b", re.I)
 ASKING = re.compile(r"^\W*((so|and|but|then|ok|okay|also|well)\W+)?(should i|can i|could i|is it|is there|does|will|what|which|who|why|when|where|how|do you|did you|are you|can you|could you|have you|tell me|show me|i forgot|remember)\b", re.I)
-WHAT = "Describe an app your family needs. Or paste a link or message, attach a file or photo, or type out a money offer."
+WHAT = "Describe an app you need. Or paste a link or message, attach a file or photo, or type out a money offer."
 
 
 def route(text, upload_name=None, prev=""):
@@ -164,3 +164,22 @@ def route(text, upload_name=None, prev=""):
     if head or len(t) > 160 or SUSPECT.search(t) or re.search(r"\d[\d\s-]{7,}\d", t):
         return {"do": "check", "kind": classify_input(t, None), "text": t, **({"talk": True} if len(t) < 400 and not head and (ASKING.match(t) or t.endswith("?")) and not re.search(r"\d{4}", t) else {})}
     return {"do": "ask", "keep": True, "text": t, "talk": True, "reply": "I cannot chat at the moment, but I can still work. Reply “check it” if someone sent you that, or “make an app” if you want one built from it."}
+
+
+FORWARD = re.compile(r"^[ \t>]*(?:-{2,}[ \t]*(?:Forwarded message|Original Message)[ \t]*-{2,}|Begin forwarded message:)[ \t]*$", re.I | re.M)
+
+
+def from_mail(body, page="", subject=""):
+    """A mail sent to Elvin becomes one thing to check: {kind, text, note}. The person who forwards it is never the sender under suspicion,
+    so their own address is left out. note is what they wrote above a forwarded mail."""
+    t = re.sub(r"<(https?://[^>\s]+)>", r" \1 ", body or "")  # a link in angle brackets would be read as a tag and lost
+    hidden = [u for u in dict.fromkeys(re.findall(r"href=[\"\']?(https?://[^\"\'\s>]+)", page or "", re.I)) if u.replace("&amp;", "&") not in t]
+    m = FORWARD.search(t)
+    if m:
+        note, inner = t[:m.start()].strip(), t[m.end():].strip()
+        return {"kind": "email", "text": (inner + ("\n\n" + "\n".join(u.replace("&amp;", "&") for u in hidden[:10]) if hidden else ""))[:20000], "note": note[:600]}
+    t = t.strip() or (subject or "").strip()
+    r = route(t[:20000])
+    if r["do"] == "check":
+        return {"kind": r["kind"], "text": r["text"], "note": ""}
+    return {"kind": "text", "text": t[:20000], "note": ""}

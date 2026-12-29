@@ -15,6 +15,19 @@ class ClassifyUrl(unittest.TestCase):
     def test_brand_name_inside_other_address(self):
         self.assertEqual(checker.lookalike("paypal-login-help.net")["how"], "name inside another address")
 
+    def test_a_company_that_never_leaves_its_own_address(self):
+        r = {"host": "one.google.com", "final_host": "accounts.google.com", "final_url": "https://accounts.google.com/v3/signin", "https": True, "asks_for": ["password"], "domain_age_days": 9000,
+             "redirects": [{"to": "https://accounts.google.com/a"}, {"to": "/b"}, {"to": "https://accounts.google.com/c"}]}
+        self.assertEqual(checker.classify_url(r)["level"], "clear")
+        for bad in ({"host": "bit.example"}, {"final_url": "https://accounts.google.com/o/oauth2/v2/auth?client_id=1"}, {"redirects": [{"to": "https://evil.example/x"}] * 3}):
+            self.assertEqual(checker.classify_url({**r, **bad})["level"], "caution", bad)
+
+    def test_only_jumps_between_sites_count_as_bouncing(self):
+        r = {"host": "shop.example", "final_host": "shop.example", "final_url": "https://shop.example/a/", "https": True, "domain_age_days": 900}
+        same = [{"to": "https://shop.example/"}, {"to": "/a"}, {"to": "https://www.shop.example/a/"}]
+        self.assertEqual(checker.classify_url({**r, "redirects": same})["level"], "clear")
+        self.assertEqual(checker.classify_url({**r, "redirects": [{"to": f"https://{n}.example/"} for n in "abc"]})["level"], "caution")
+
     def test_real_brand_domain_is_not_a_lookalike(self):
         self.assertIsNone(checker.lookalike("www.paypal.com"))
         self.assertIsNone(checker.lookalike("example.org"))

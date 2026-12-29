@@ -49,7 +49,7 @@ DANGEROUS_PERMS = {
     "BIND_ACCESSIBILITY_SERVICE": "control your screen and read what you type in other apps",
     "SYSTEM_ALERT_WINDOW": "draw fake screens over other apps, such as a fake bank login",
     "REQUEST_INSTALL_PACKAGES": "install more apps without asking the store",
-    "READ_CONTACTS": "read your contacts, used to target your friends and family",
+    "READ_CONTACTS": "read your contacts, used to target the people you know",
     "READ_CALL_LOG": "read your call history",
     "RECORD_AUDIO": "record audio",
     "CAMERA": "use the camera",
@@ -189,7 +189,7 @@ def page_claims(title, text, host):
 
 
 HUMAN_CHECK = re.compile(r"confirm you.{0,3}re human|verify (that )?you are (a )?human|not a robot|checking your browser|just a moment|captcha|press and hold", re.I)
-OWN_ADDRESS = {"paypal.com": "paypal", "amazon.com": "amazon", "amazon.in": "amazon", "apple.com": "apple", "microsoft.com": "microsoft", "google.com": "google",
+OWN_ADDRESS = {"one.google.com": "google", "accounts.google.com": "google", "play.google.com": "google", "myaccount.google.com": "google", "paypal.com": "paypal", "amazon.com": "amazon", "amazon.in": "amazon", "apple.com": "apple", "microsoft.com": "microsoft", "google.com": "google",
                "netflix.com": "netflix", "facebook.com": "facebook", "instagram.com": "instagram", "whatsapp.com": "whatsapp", "dhl.com": "dhl", "fedex.com": "fedex",
                "ups.com": "ups", "usps.com": "usps", "ebay.com": "ebay", "etsy.com": "etsy", "walmart.com": "walmart", "costco.com": "costco", "chase.com": "chase",
                "hsbc.com": "hsbc", "icicibank.com": "icici", "hdfcbank.com": "hdfc", "paytm.com": "paytm", "phonepe.com": "phonepe", "flipkart.com": "flipkart"}
@@ -199,6 +199,14 @@ def own_address(host):
     """Main sites only: other names under google.com and the like can hold pages anyone wrote."""
     h = (host or "").lower()
     return OWN_ADDRESS.get(h[4:] if h.startswith("www.") else h)
+
+
+def stays_home(r):
+    """The link names a company's own address, and following it never left that company. A sign-in that hands an outside app access does not count."""
+    host = lambda u: (re.match(r"https://([^/?#:]+)", str(u or "")) or [None, ""])[1]
+    who = own_address(r.get("host"))
+    ends = [own_address(r.get("final_host"))] + [own_address(host(x["to"])) for x in r.get("redirects") or [] if str(x.get("to") or "").startswith("http")]
+    return who if who and str(r.get("final_url") or "").startswith("https://") and all(e == who for e in ends) and not re.search(r"/oauth|client_id=", str(r.get("final_url") or "")) else None
 
 
 def sensitive_fields(fields):
@@ -319,7 +327,10 @@ def classify_url(r):
     dl = [u for u in (r.get("download_offers") or []) if re.search(r"\.(apk|exe|scr|bat|msi|dmg)(\?|$)", u, re.I)]
     if dl:
         level = "danger"; reasons.append("offers a program file to install")
-    if asks and set(asks) <= {"password"} and r.get("names_itself") and r.get("https") and not lk and not r.get("brand_claims") and (age or 0) > 730:
+    home = stays_home(r)
+    if asks and home and set(asks) <= {"password"} and not lk:
+        reasons.append(f"it opens {named(home)}'s own sign-in page. Only sign in if you meant to come here")
+    elif asks and set(asks) <= {"password"} and r.get("names_itself") and r.get("https") and not lk and not r.get("brand_claims") and (age or 0) > 730:
         reasons.append(f"a sign-in page on {registrable(r['final_host'])}, an address registered {age // 365} years ago. Only sign in if you meant to come here")
     elif asks and r.get("brand_claims"):
         level = "danger"; reasons.append(f"claims to be {named(r['brand_claims'][0])} but the address is {r.get('final_host') or r.get('host')}, and asks for {', '.join(asks)}")
@@ -335,8 +346,13 @@ def classify_url(r):
         level = max_level(level, "caution"); reasons.append(f"the site is only {age} days old")
     if r.get("pressure"):
         level = max_level(level, "caution"); reasons.append("uses pressure wording")
-    if len(r.get("redirects") or []) >= 3:
-        level = max_level(level, "caution"); reasons.append(f"bounced through {len(r['redirects'])} addresses")
+    hops, at = 0, registrable(r.get("host") or "")
+    for x in r.get("redirects") or []:  # http to https, or a page moving within one site, hides nothing
+        to = re.match(r"https?://([^/?#:]+)", str(x.get("to") or ""))
+        if to and registrable(to[1].lower()) != at:
+            hops, at = hops + 1, registrable(to[1].lower())
+    if hops >= 3 and not home:
+        level = max_level(level, "caution"); reasons.append(f"bounced through {hops} other sites")
     if r.get("short_link"):
         reasons.append("a shortened link hides where it goes")
     if not r.get("final_url"):
@@ -809,6 +825,8 @@ def check_email(raw=None, text=None, eml_path=None, document=False):
     links = []
     for l in html_links + plain_links:
         l = l.rstrip(".,;")
+        if l.startswith("http://") and "/" not in l[7:] and any(x.startswith("https://" + l[7:]) for x in links):
+            continue  # the same site named again in the text
         if l not in links and "unsubscribe" not in l.lower():
             links.append(l)
     if not res["from_addr"]:
@@ -840,7 +858,7 @@ def check_email(raw=None, text=None, eml_path=None, document=False):
         reasons.append(f"says it is {who} but was sent from {fdom}" if fdom else f"it mentions {who}, but what you pasted does not show who sent it, so that cannot be confirmed")
     for l in links[:3]:
         u = check_url(l, screenshot=not res.get("links"))
-        res["links"].append({"url": l, "final_host": u.get("final_host"), "verdict": u["verdict"], "screenshot": u.get("screenshot"), "age_days": u.get("domain_age_days")})
+        res["links"].append({"url": l, "final_host": u.get("final_host"), "verdict": u["verdict"], "screenshot": u.get("screenshot"), "age_days": u.get("domain_age_days"), "home": stays_home(u)})
         if u["verdict"]["level"] == "danger":
             level = "danger"; reasons.append("its link is dangerous: " + (u["verdict"]["reasons"][0] if u["verdict"]["reasons"] else "see below"))
         elif u["verdict"]["level"] == "caution":
@@ -868,6 +886,13 @@ def check_email(raw=None, text=None, eml_path=None, document=False):
     res["text_read"] = plain[:6000]
     if level == "clear":  # an account number on a bill is not worth a mention, a password is
         res["asks_for"] = secret
+    who = {l["home"] for l in res["links"]}
+    if not atts and len(who) == 1 and None not in who and len(links) <= 3 and own_address(fdom) in who:
+        # sender and every link belong to one company, so another company named in the small print is not a claim to be it
+        brand = next(iter(who))
+        if not brand_claims(res["from_name"] + " " + res["subject"], fdom) and not secret and not res["reply_to"] and all(l["verdict"]["level"] == "clear" for l in res["links"]) and not any(v in ("fail", "softfail") for v in res["auth"].values()):
+            res["brand_claims"], level = [], "clear"
+            reasons = [f"every link in it goes to {named(brand)}'s own address. A forwarded mail cannot prove who sent it, so if you did not expect it, open {named(brand)}'s site yourself"]
     if not (eml_path or raw or res["from_addr"]):
         res["kind"] = "text"
     res["verdict"] = {"level": level, "reasons": reasons}

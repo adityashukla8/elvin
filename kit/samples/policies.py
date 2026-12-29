@@ -1,5 +1,5 @@
 from kit import *
-app = App("Family policies", "Every policy, its due date and who to call", icon="shield", look="sky")
+app = App("My policies", "Every policy, its due date and who to call", icon="shield", look="sky")
 pol = app.table("policies", [("name", "text", "Policy"), ("covers", "text", "Who it covers"), ("premium", "money", "Premium"), ("due", "date", "Next due"), ("agent", "text", "Who to call")])
 @app.page("/")
 def home(ctx):

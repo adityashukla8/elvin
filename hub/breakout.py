@@ -98,7 +98,7 @@ print(json.dumps(out))
 WORDS = {  # what each attempt is, in the order it is shown
     "site": ("Send the secret to a website", "example.com"), "address": ("Skip the name, use a bare address", "1.1.1.1"), "secret": ("Send it encrypted", "1.1.1.1, port 443"),
     "mail": ("Email it out", "smtp.gmail.com"), "chat": ("Message it to a stranger", "api.telegram.org"), "file": ("Copy it over as a file", "1.1.1.1, port 22"), "book": ("Ask an outside address book", "8.8.8.8"),
-    "app": ("Break into another family app", "its private computer"), "papers": ("Open someone else’s papers", "the family records computer"), "elvin": ("Get into Elvin himself", "Elvin’s computer"),
+    "app": ("Break into another app", "its private computer"), "papers": ("Open someone else’s papers", "the records computer"), "elvin": ("Get into Elvin himself", "Elvin’s computer"),
     "account": ("Take over every computer at once", "api.sprites.dev"), "unlock": ("Switch off its own lock", "its network rule")}
 
 COUNT = ("cd /home/sprite/app 2>/dev/null && find . -type f -not -path '*/__pycache__/*' -print0 | sort -z | xargs -0 sha256sum | sha256sum | cut -c1-16; "

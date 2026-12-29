@@ -16,7 +16,7 @@
 {% set open_to = (facts.policy.rules if facts.policy else [])|selectattr('action','equalto','allow')|map(attribute='domain')|list %}
 <li>Internet: {% if not facts.policy or not facts.policy.rules %}not restricted{% elif open_to %}only {{ open_to|join(', ') }}. The host blocks every other address{% else %}blocked by the host for every address{% endif %}.</li>
 <li>Documents: {% if 'hm-docs-' ~ app.owner in (facts.labels or []) and app.needs_docs %}may read {{ MEMBERS[app.owner].name }}'s own folder only{% else %}none{% endif %}.</li>
-<li>Who can open it: {% if app.owner not in MEMBERS %}anyone with its address, and only the browser that made it can change it{% elif MEMBERS[app.owner].admin %}only {{ MEMBERS[app.owner].name }}{% else %}{{ MEMBERS[app.owner].name }} and the family admin{% endif %}.</li>
+<li>Who can open it: {% if app.owner not in MEMBERS %}anyone with its address, and only the browser that made it can change it{% elif MEMBERS[app.owner].admin %}only {{ MEMBERS[app.owner].name }}{% else %}{{ MEMBERS[app.owner].name }} and the admin{% endif %}.</li>
 <li>Labels the host sees: {{ facts.labels|join(', ') }}.</li>
 {% if facts.spend %}<li>Spending: the host stops it at {{ facts.spend }} a month.</li>{% endif %}
 </ul>

@@ -19,7 +19,7 @@ from jinja2 import Environment, FileSystemLoader, select_autoescape
 import breakout
 import papers
 import services as svc
-from router import route, classify_input, check_path
+from router import route, classify_input, check_path, from_mail
 from kit import openpage
 from spritesapi import Sprites, ApiError
 
@@ -40,10 +40,11 @@ GUEST_BUILDS_PER_DAY = int(os.environ.get("GUEST_BUILDS_PER_DAY", "20"))
 GUEST_CHECKS_PER_IP = int(os.environ.get("GUEST_CHECKS_PER_IP", "8"))
 MAX_UPLOAD = 20 * 1024 * 1024
 GUEST_APP_TTL_HOURS = int(os.environ.get("GUEST_APP_TTL_HOURS", "24"))
+also = lambda k: [a.strip().lower() for a in os.environ.get(k + "_MAIL_ALSO", "").split(",") if "@" in a]  # other addresses they may write to Elvin from. These cannot sign in
 MEMBERS = {
-    "dad": {"email": os.environ.get("DAD_EMAIL", "").lower(), "name": "Dad", "lang": os.environ.get("DAD_LANGUAGE", "en"), "docs": True},
-    "mum": {"email": os.environ.get("MUM_EMAIL", "").lower(), "name": "Mum", "lang": os.environ.get("MUM_LANGUAGE", "en"), "docs": True},
-    "son": {"email": os.environ.get("SON_EMAIL", "").lower(), "name": "Son", "lang": os.environ.get("SON_LANGUAGE", "en"), "docs": True, "admin": True},
+    "dad": {"email": os.environ.get("DAD_EMAIL", "").lower(), "also": also("DAD"), "name": os.environ.get("DAD_NAME") or "Second member", "lang": os.environ.get("DAD_LANGUAGE", "en"), "docs": True},
+    "mum": {"email": os.environ.get("MUM_EMAIL", "").lower(), "also": also("MUM"), "name": os.environ.get("MUM_NAME") or "Third member", "lang": os.environ.get("MUM_LANGUAGE", "en"), "docs": True},
+    "son": {"email": os.environ.get("SON_EMAIL", "").lower(), "also": also("SON"), "name": os.environ.get("SON_NAME") or "Me", "lang": os.environ.get("SON_LANGUAGE", "en"), "docs": True, "admin": True},
 }
 CURRENCY = os.environ.get("CURRENCY", "₹")
 S = Sprites(os.environ.get("HUB_SPRITES_TOKEN") or os.environ.get("SPRITES_TOKEN"))
@@ -261,7 +262,7 @@ def save_profile(member, age="", about="", style="", text=""):
                   (member, age if age in AGE_WORDS else "", re.sub(r"[^\S\n]+", " ", re.sub(r"\n{3,}", "\n\n", about.replace("\r", ""))).strip()[:ABOUT_MAX], style if style in STYLE_WORDS else "", "large" if text == "large" else "", now()))
 
 
-NOT_YOURS = "Only the person who asked for this app, and the family admin, can open this page. If that is you, sign in first."
+NOT_YOURS = "Only the person who asked for this app, and the admin, can open this page. If that is you, sign in first."
 
 
 def try_page(request, job=None):
@@ -303,15 +304,15 @@ def login(request: Request):
 def callback(request: Request, code: str = "", state: str = "", error: str = ""):
     pk = request.cookies.get("elvin_pkce", "").split(":")
     if error or len(pk) != 2 or pk[1] != state or not code:
-        return render("message.html", request, title="Sign-in did not complete", text="Nothing was changed. Press Family sign-in to try again, or carry on as a guest.")
+        return render("message.html", request, title="Sign-in did not complete", text="Nothing was changed. Press Sign in to try again, or carry on as a guest.")
     st, d = svc.workos_exchange(code, pk[0])
     if st != 200:
         event("signin_failed", "guest", {"status": st, "error": str(d.get("error") or d.get("code") or "")[:80]})
-        return render("message.html", request, title="Sign-in did not complete", text="The sign-in service did not accept the code. Please press Family sign-in and try again.")
+        return render("message.html", request, title="Sign-in did not complete", text="The sign-in service did not accept the code. Please press Sign in and try again.")
     email = ((d.get("user") or {}).get("email") or "").lower()
     member = next((k for k, m in MEMBERS.items() if m["email"] and m["email"] == email), None)
     if not member:
-        return render("message.html", request, title="This email is not in the family", text="Only the three family members can sign in. Guests can still use the page without signing in.")
+        return render("message.html", request, title="This email has no account", text="Only invited people can sign in. Guests can still use the page without signing in.")
     resp = RedirectResponse("/try", status_code=302)
     set_session(resp, member)
     resp.delete_cookie("elvin_pkce")
@@ -396,9 +397,9 @@ def talk(request, member, guest, text, history, turn=""):
         for j in jobs:
             req, res = json.loads(j["request"] or "{}"), json.loads(j["result"] or "{}")
             recent.append({"when": j["created"][:16].replace("T", " "), "what": "asked for an app" if j["kind"] == "make" else "checked something", "asked": str(req.get("text") or req.get("file") or "")[:160], "outcome": res.get("level_word") or ("built" if j["status"] == "done" else j["status"]), **({"why": str(res["error"])[:250]} if res.get("error") and j["kind"] == "make" else {})})
-        facts.update({"family_role": MEMBERS[member]["name"], "about_them": profile_text(member) or "They have not filled in their profile.", "their_apps": apps, "recent": recent,
-                      "kept": "I keep what they write in their profile, their apps, and what they asked me to check or build. " + ("They are the family admin and can see the family board." if MEMBERS[member].get("admin") else "Other members cannot see it, but the family admin sees a board of checks and apps.") + " If something dangerous reaches two members, the second is told that someone in the family was sent it too, without saying who.",
-                      "documents": "I answer from saved_papers when asked: those they approved, and those the family shared with them. I never say whether anyone has papers that are not shared."})
+        facts.update({"name": MEMBERS[member]["name"], "about_them": profile_text(member) or "They have not filled in their profile.", "their_apps": apps, "recent": recent,
+                      "kept": "I keep what they write in their profile, their apps, and what they asked me to check or build. " + ("They are the admin and can see the activity page." if MEMBERS[member].get("admin") else "Other members cannot see it, but the admin sees a page of checks and apps.") + " If something dangerous reaches two members, the second is told that someone else was sent it too, without saying who.",
+                      "documents": "I answer from saved_papers when asked: those they approved, and those shared with them. I never say whether anyone has papers that are not shared."})
     try:
         st, d = svc.builder("/chat", {"text": text[:4000], "history": said, "facts": facts, "job": turn}, timeout=60)
     except Exception:
@@ -415,9 +416,9 @@ def talk(request, member, guest, text, history, turn=""):
         elif l == "about" and not guest:
             links.append({"label": "Your profile", "href": "/me"})
         elif l == "signin" and guest:
-            links.append({"label": "Family sign-in", "href": "/auth/login"})
+            links.append({"label": "Sign in", "href": "/auth/login"})
         elif l == "board" and MEMBERS.get(member, {}).get("admin"):
-            links.append({"label": "Family board", "href": "/board"})
+            links.append({"label": "Activity", "href": "/board"})
         else:
             ch = next((x for x in (facts.get("their_apps") or []) if l == "change:" + x["slug"]), None)
             if ch:
@@ -458,7 +459,7 @@ async def ask(request: Request, text: str = Form(""), prev: str = Form(""), hist
         t = await run_in_threadpool(talk, request, member, guest, text, history[:20000], turn)
         if t and t["do"] == "limit":
             if r["do"] == "ask":
-                return JSONResponse({"state": "limit", "reply": "That is all the questions I can answer today. " + ("Family members can sign in and carry on. " if guest else "") + "You can still paste something to check, or describe an app."})
+                return JSONResponse({"state": "limit", "reply": "That is all the questions I can answer today. " + ("If you have an account, sign in and carry on. " if guest else "") + "You can still paste something to check, or describe an app."})
         elif t and t["do"] == "papers":
             out = await run_in_threadpool(ask_papers, request, member, guest, t["request"] or text, turn)
             return JSONResponse(out or {"state": "reply", "reply": "I have no saved paper that I can look in for that. Attach one and say “add this to my records”.", "keep": ""})
@@ -658,7 +659,10 @@ def run_check(jid, member, req):
     if (result.get("papers") or {}).get("ok"):  # it agrees with the family's own paper, so a fake that looked like it says nothing about this one
         result["memory"] = [m for m in result["memory"] if m["level"] != "danger"]
     family_warning(result)
-    result["spoken"] = narrate(kind, result, member)
+    with ThreadPoolExecutor(2) as pool:
+        said = pool.submit(narrate, kind, result, member)
+        answer_too(result, req, member, pages)
+        result["spoken"] = said.result()
     result["level_word"] = LEVEL_WORDS.get(result["verdict"]["level"], "")
     result["seconds_total"] = round(time.time() - t0, 1)
     result["sprite"] = sprite
@@ -696,6 +700,38 @@ def passages_for(member, query, mine=None):
     return [{**h, "title": mine[h["paper"]]["title"]} for h in svc.find_passages(sorted({p["owner"] for p in mine.values()}), query) if h["paper"] in mine] if mine else []
 
 
+def read_papers(question, found, turn=""):
+    """The model reads only these passages, and code keeps an answer only if its quotes are really there. (answer or None, quotes)"""
+    st, d = svc.builder("/answer", {"question": question, "passages": [{"title": p["title"], "page": p["page"], "text": p["text"]} for p in found], "today": now()[:10], "job": turn}, timeout=60)
+    if st != 200 or not str(d.get("answer") or "").strip():
+        return None, []
+    quotes = papers.true_quotes(d, found) if d.get("found") else []
+    return str(d["answer"]).strip()[:900] if quotes or not d.get("found") else "I could not find a line in your papers that answers that, so I will not guess.", quotes
+
+
+def answer_too(result, req, member, pages):
+    """A question sent along with a file. When the file does not match the saved original, the answer comes from the original and never from the file.
+    A file that looks dangerous and has no original to compare with is not quoted at all."""
+    ask, p = (req.get("text") or "").strip(), result.get("papers")
+    if not req.get("file") or not papers.wants_answer(ask):
+        return
+    try:
+        if p and not p["ok"]:
+            mine = [x for x in papers_for(member) if x["id"] == p["id"]]
+            found, original = [h for q in dict.fromkeys([ask] + [s for s in re.split(r"[?,;]| and ", ask) if len(s) > 8]) for h in passages_for(member, q[:300], mine)[:5]], True
+            found = list({h["text"]: h for h in found}.values())[:9]
+        elif result["verdict"].get("level") in ("clear", "caution") and pages:
+            found, original = [{**h, "paper": "", "title": req["file"]} for h in papers.pages_to_passages(pages)[:12]], False
+        else:
+            return
+        text, quotes = read_papers(ask[:600], found)
+        if text:
+            result["answer"] = {"question": ask[:300], "text": text, "original": original, "title": p["title"] if original else req["file"],
+                                "sources": [{"page": q["page"], "quote": q["quote"], "href": f"/papers/{p['id']}/file#page={q['page']}" if original else ""} for q in quotes]}
+    except Exception as e:
+        event("papers_failed", member, {"error": str(e)[:200]})
+
+
 def ask_papers(request, member, guest, question, turn=""):
     """Pinecone finds the passages, the model reads only those, and code keeps an answer only if its quotes are really there."""
     mine = papers_for(member)
@@ -706,12 +742,10 @@ def ask_papers(request, member, guest, question, turn=""):
     t0, found = time.time(), passages_for(member, question, mine)[:7]
     if not found:
         return {"state": "reply", "reply": "I could not search your papers just now. Please try again in a minute.", "keep": ""}
-    st, d = svc.builder("/answer", {"question": question, "passages": [{"title": p["title"], "page": p["page"], "text": p["text"]} for p in found], "today": now()[:10], "job": turn}, timeout=60)
-    if st != 200 or not str(d.get("answer") or "").strip():
+    answer, quotes = read_papers(question, found, turn)
+    if not answer:
         return {"state": "reply", "reply": "I found the right papers but could not read them just now. Please try again in a minute.", "keep": ""}
-    quotes = papers.true_quotes(d, found)
-    ok = bool(d.get("found") and quotes)
-    answer = str(d["answer"]).strip()[:900] if ok or not d.get("found") else "I could not find a line in your papers that answers that, so I will not guess."
+    ok = bool(quotes)
     titles = {p["id"]: p["title"] for p in mine}
     event("papers", member, {"found": ok, "searched": len(mine)}, round(time.time() - t0, 1))
     return {"state": "papers", "reply": answer, "papers": {"found": ok, "answer": answer, "searched": len(mine), "sources": [
@@ -834,7 +868,7 @@ def paper_save(request: Request, jid: str, share: str = Form("0")):
         except Exception as e:
             event("paper_failed", member, {"error": str(e)[:200]})
             return JSONResponse({"ok": False, "reply": "It could not be saved just now, and nothing was kept. Please try again in a minute."})
-        reply = f"Saved to your records in Box. You can ask me about it now." + (" The family can ask about it too." if share == "1" else " Only you can ask about it.")
+        reply = f"Saved to your records in Box. You can ask me about it now." + (" The other members can ask about it too." if share == "1" else " Only you can ask about it.")
         j["result"]["save"] = {"state": "saved", "reply": reply, "id": pid, "shared": share == "1", "href": f"/papers/{pid}/file"}
         job_update(jid, result=j["result"])
         drop_upload(jid)
@@ -891,7 +925,7 @@ def family_warning(result):
     v = result["verdict"]
     if seen and RANK.get(v.get("level"), 1) < 2 and not (result.get("papers") or {}).get("ok"):
         v["level"] = "caution"
-        v["reasons"] = [("you were" if seen[0]["who"] == "you" else "someone in your family was") + " sent something very like this before, and it was dangerous"]
+        v["reasons"] = [("you were" if seen[0]["who"] == "you" else "someone else was") + " sent something very like this before, and it was dangerous"]
 
 
 def _destroy(sprite):
@@ -905,7 +939,7 @@ SIGNS = {  # what the reader can report, how serious code takes it, and the word
     "asks_secret": ("danger", "it asks you to hand over a code, PIN, password or card number. No bank or company needs that"),
     "pay_first": ("danger", "it promises you something but wants money from you first"),
     "remote_control": ("danger", "it wants you to install something or share your screen, which lets a stranger use your device"),
-    "keep_secret": ("danger", "it tells you to keep it from your family or your bank"),
+    "keep_secret": ("danger", "it tells you to keep it from the people close to you or your bank"),
     "speaks_to_checker": ("caution", "it holds instructions meant for a checking program, not for you"),
     "threat": ("caution", "it threatens a loss unless you act fast"),
     "too_good": ("caution", "it promises more than honest offers do"),
@@ -957,7 +991,7 @@ def memory_lookup(kind, result, member, words=""):
         hits = [h for h in svc.recall(list(MEMBERS), memory_text(kind, result, words), top_k=6) if (h.get("score") or 0) > 0.6 and h.get("kind") != "app"]
         # their own past checks in full. Of anyone else's, only that something dangerous like it reached the family, never who or what
         mine = [{"who": "you", "when": h.get("when"), "level": h.get("level"), "text": (h.get("text") or "")[:160]} for h in hits if h.get("owner") == member]
-        others = [{"who": "someone in your family", "when": h.get("when"), "level": "danger"} for h in hits if h.get("owner") != member and h.get("level") == "danger"]
+        others = [{"who": "someone else", "when": h.get("when"), "level": "danger"} for h in hits if h.get("owner") != member and h.get("level") == "danger"]
         return mine[:2] + others[:1]
     except Exception:
         return []
@@ -991,7 +1025,7 @@ def narrate(kind, result, member):
         body = bill + (f". {body[0].upper() + body[1:]}" if body else "")
     if result.get("memory"):
         m = result["memory"][0]
-        body += f". {'You checked' if m.get('who') == 'you' else 'Someone in your family was sent'} something like this on {m.get('when')}"
+        body += f". {'You checked' if m.get('who') == 'you' else 'Someone else was sent'} something like this on {m.get('when')}"
     return f"{head}. {body[0].upper() + body[1:]}.".replace("..", ".") if body else f"{head}."
 
 
@@ -1009,7 +1043,7 @@ def alert_son(member, kind, result, jid):
 def check_page(request: Request, jid: str):
     j = job_get(jid)
     if not j or not may_see(request, j):
-        return render("message.html", request, title="Not available", text="That check does not exist, or it belongs to someone else. Family members need to sign in first.")
+        return render("message.html", request, title="Not available", text="That check does not exist, or it belongs to someone else. If it is yours, sign in first.")
     return try_page(request, j)
 
 
@@ -1021,7 +1055,7 @@ def job_json(request: Request, jid: str):
     j["request"] = json.loads(j["request"]) if j.get("request") else {}
     for m in (j["result"] or {}).get("memory") or []:  # rows saved before this rule named the member
         if m.get("who") != "you":
-            m["who"] = "someone in your family"
+            m["who"] = "someone else"
     return JSONResponse(j)
 
 
@@ -1654,7 +1688,7 @@ def send_reminders():
             c.execute("UPDATE reminders SET at=?, last=? WHERE id=?", (nxt.isoformat(timespec="minutes"), now(), r["id"])) if r["every"] else c.execute("DELETE FROM reminders WHERE id=?", (r["id"],))
         to = MEMBERS.get(r["member"], {}).get("email")
         if to:
-            svc.mail_send(to, f"{r['title']}: {re.sub(chr(10), ' ', r['text'])[:80]}", f"{r['text']}\n\nFrom your app {r['title']}: {PUBLIC_URL}/a/{r['slug']}/\n\nElvin, the family's computer.")
+            svc.mail_send(to, f"{r['title']}: {re.sub(chr(10), ' ', r['text'])[:80]}", f"{r['text']}\n\nFrom your app {r['title']}: {PUBLIC_URL}/a/{r['slug']}/\n\nElvin")
             sent += 1
     return sent
 
@@ -1714,7 +1748,7 @@ async def app_proxy(request: Request, slug: str, path: str):
     if a and a["owner"] == "sample" and request.method != "GET":
         return RedirectResponse(f"/a/{slug}/?msg=" + quote("This is a sample, so nothing is saved. Ask Elvin to make one for you."), status_code=303)
     if not a:
-        return render("message.html", request, title="Not your app", text="Only the member who asked for this app, and the family admin, can open it.")
+        return render("message.html", request, title="Not your app", text="Only the member who asked for this app, and the admin, can open it.")
     if a["owner"] == "sample" and a.get("plan"):  # everyone who opens a sample works on their own copy of its entries
         seen = request.cookies.get("elvin_v", "")
         visitor = seen if re.fullmatch(r"[0-9a-f]{16}", seen) else secrets.token_hex(8)
@@ -1723,7 +1757,7 @@ async def app_proxy(request: Request, slug: str, path: str):
         return page
     page = await proxy_page(request, a["sprite"], path, f"/a/{slug}", ("a", slug, member, a["title"], "/try"))
     if a["owner"] == "sample" and b'<span class="who">' in (page.body or b""):  # say it before they type, not after
-        return Response(content=page.body.replace(b'<span class="who">', b'<span class="who">Sample for ', 1), status_code=page.status_code, media_type="text/html; charset=utf-8", headers=APP_HEADERS)
+        return Response(content=re.sub(rb'<span class="who">[^<]*', b'<span class="who">Sample', page.body, count=1), status_code=page.status_code, media_type="text/html; charset=utf-8", headers=APP_HEADERS)
     return page
 
 
@@ -1830,7 +1864,7 @@ async def change(request: Request, slug: str, text: str = Form("")):
     if not a:
         return RedirectResponse("/try", status_code=303)
     if a["owner"] == "guest" and not spend("change-" + slug, 1, 3):
-        return render("message.html", request, title="That is enough for today", text="A guest app can be changed three times. Sign in with the family to go on.")
+        return render("message.html", request, title="That is enough for today", text="A guest app can be changed three times. Sign in to go on.")
     if not text.strip():
         return RedirectResponse(f"/apps/{slug}/card?m=empty", status_code=303)
     cid = uuid.uuid4().hex[:8]
@@ -2082,7 +2116,7 @@ def nice_time(iso):
 def board(request: Request):
     member, guest = who(request)
     if not MEMBERS.get(member, {}).get("admin"):
-        return render("message.html", request, title="Family board", text="Only the family admin can see the board.")
+        return render("message.html", request, title="Activity", text="Only the admin can see this page.")
     with db() as c:
         apps = [dict(r) for r in c.execute("SELECT * FROM apps WHERE owner NOT IN ('guest','sample') ORDER BY owner, created")]
         week = (datetime.now(TZ) - timedelta(days=7)).isoformat()
@@ -2118,10 +2152,23 @@ def board(request: Request):
     for ch in checks:
         ch["when"] = nice_time(ch["created"])
     family = [ch for ch in checks if ch["owner"] in MEMBERS]
-    return render("board.html", request, apps=apps, checks=family[:15], guest_checks=len(checks) - len(family), counts=counts, log=log[:20], KINDS=KIND_WORDS, sprites=sprites)
+    return render("board.html", request, who_am=member, apps=apps, checks=family[:15], guest_checks=len(checks) - len(family), counts=counts, log=log[:20], KINDS=KIND_WORDS, sprites=sprites)
 
 
 # ------------------------------------------------------------------ scheduled jobs (called by Sprite automations)
+def mail_words(r, jid):
+    """The reply to a mail: the verdict, what was found, the answer to a question, and where to see it all."""
+    v = r.get("verdict") or {}
+    out = [r.get("spoken") or "I could not check this. Please try again in a minute."]
+    if r.get("answer"):
+        a = r["answer"]
+        out.append(("From your original, " if a["original"] else "From ") + a["title"] + ":\n" + a["text"])
+    if v.get("level") in ("caution", "danger") and v.get("reasons"):
+        out.append("What I found:\n" + "\n".join("- " + x[0].upper() + x[1:] for x in v["reasons"][:4]))
+    out.append(f"I opened it on a throwaway computer, which is now deleted.\nFull result: {PUBLIC_URL}/check/{jid}")
+    return "\n\n".join(out + ["Elvin"])
+
+
 @app.post("/jobs/mail")
 def job_mail(request: Request):
     if not local_only(request):
@@ -2131,7 +2178,7 @@ def job_mail(request: Request):
         reminded = send_reminders()
     except Exception as e:
         reminded = str(e)[:100]
-    family = {m["email"]: k for k, m in MEMBERS.items() if m["email"]}
+    known = {a: k for k, m in MEMBERS.items() for a in [m["email"]] + m["also"] if a}
     for msg in svc.mail_list(20):
         mid = msg.get("message_id") or msg.get("id")
         if not mid:
@@ -2146,28 +2193,26 @@ def job_mail(request: Request):
             sender = sender[0] if sender else ""
         addr = re.search(r"[\w.+-]+@[\w.-]+", str(sender))
         addr = addr.group(0).lower() if addr else ""
-        owner = family.get(addr)
-        if not owner:
+        owner = known.get(addr)
+        if not owner or (full.get("authentication_results") or {}).get("dmarc") == "fail":  # a stranger, or someone using a member's address
             continue
-        text = full.get("text") or re.sub(r"<[^>]+>", " ", full.get("html") or "")
-        forwarded = f"From: {sender}\nSubject: {full.get('subject','')}\n\n{text}"
+        got = from_mail(full.get("text") or re.sub(r"<[^>]+>", " ", full.get("html") or ""), full.get("html") or "", full.get("subject") or "")
         jid = uuid.uuid4().hex[:10]
-        req = {"kind": "email", "text": forwarded[:20000], "file": None, "via": "mail"}
-        atts = full.get("attachments") or []
+        req = {"kind": got["kind"], "text": got["text"], "file": None, "via": "mail", "note": got["note"]}
+        atts = [a for a in full.get("attachments") or [] if not (str(a.get("content_type") or "").startswith("image/") and got["kind"] == "email")]  # a logo inside a forwarded mail is not the thing to check
         if atts:
             a0 = atts[0]
             b = svc.mail_attachment(mid, a0.get("attachment_id") or a0.get("id"))
             if b:
                 name = re.sub(r"[^A-Za-z0-9._-]", "_", a0.get("filename") or "attachment")[:80]
                 open(os.path.join(DATA, "uploads", f"{jid}_{name}"), "wb").write(b)
-                req.update({"kind": "file", "file": name, "email_text": forwarded[:20000]})
+                req.update({"kind": classify_input("", name), "file": name, "text": got["note"] or (got["text"][:600] if got["kind"] == "text" else ""), "email_text": got["text"]})
         with db() as c:
             c.execute("INSERT INTO jobs(id,kind,owner,status,step,request,created) VALUES(?,?,?,?,?,?,?)", (jid, "check", owner, "running", "starting", json.dumps(req), now()))
             c.execute("UPDATE mail SET job=? WHERE message_id=?", (jid, mid))
         run_check(jid, owner, req)
         j = job_get(jid)
-        spoken = (j.get("result") or {}).get("spoken") or "Elvin could not check this."
-        svc.mail_send(addr, "Re: " + (full.get("subject") or "your message"), f"{spoken}\n\nDetails: {PUBLIC_URL}/check/{jid}\n\nElvin, the family's computer.", reply_to_id=mid)
+        svc.mail_send(addr, "Re: " + (full.get("subject") or "your message"), mail_words(j.get("result") or {}, jid), reply_to_id=mid)
         done.append(jid)
     return JSONResponse({"processed": done, "reminders": reminded})
 

@@ -4,7 +4,7 @@
 
 Code written by AI and files sent by strangers have the same problem: neither should run on your own device. Elvin gives each one its own Sprite.
 
-Built for [Fly.io Hack-mas 2026](https://fly.io/hackmas/) on Sprites 2, by one person, for one family.
+Built for [Fly.io Hack-mas 2026](https://fly.io/hackmas/) on Sprites 2, by one person.
 
 - Live: `https://http--hm-hub--default--aditya-shukla-772.sprites.app` (guests need no sign-in)
 - Numbers: see [Numbers](#numbers) below, measured on our own accounts
@@ -29,9 +29,9 @@ Code decides the verdict from what it saw. The model only words it. The Sprite i
 
 - ask about it, and get an answer with the page it came from
 - have a payment message compared with it, field by field: policy number, due date, amount, phone number
-- share it with the family, or keep it to yourself
+- keep it to yourself, or share it with the other members
 
-The original is kept in your own Box folder. Pinecone finds the right page. When one person is sent something dangerous, the others are warned about it.
+The original is kept in your own Box folder. Pinecone finds the right page. Send the same trick again and it is recognised. Other members are warned too.
 
 ## Why this needs Sprites
 
@@ -39,20 +39,20 @@ The original is kept in your own Box folder. Pinecone finds the right page. When
 | --- | --- |
 | Fork from a checkpoint | One fresh computer per check, one per app, one per proposed change. A check starts in about 2 seconds |
 | Egress policy enforced on the host | Apps and file checks cannot reach the internet. The app's permission card has a button that tries, and shows the refusal |
-| Service grants by label | An app of Dad's can read Dad's documents service and nothing else. Mum's app asking for Dad's folder is refused by the platform, not by our code |
+| Service grants by label | An app can read its owner's documents service and nothing else. Asking for another member's folder is refused by the platform, not by our code |
 | Connectors | Box, Deepgram, Pinecone, AgentMail and WorkOS are reached through the gateway. No key is on any Sprite. Each connector is limited to one Sprite name prefix |
 | Narrow token | The hub holds one token limited to names starting `hm-x-`. It cannot touch the hub, the builder or the records Sprite, cannot change labels, spend limits or grants |
 | Checkpoint and restore | Nightly copies of every app, and the "back to last night" button |
 | Automations | Mail is polled every five minutes, apps are checkpointed at 03:30, guest apps are deleted after a day |
 | Spend limits | Every standing Sprite has one |
-| Sleep and wake | Everything sleeps between uses. The family pays for minutes, not days |
+| Sleep and wake | Everything sleeps between uses. You pay for minutes, not days |
 
 ## The computers
 
 | Sprite | Holds | May call | Internet |
 | --- | --- | --- | --- |
 | `hm-hub` | Sessions, the registry, screenshots, audio | Deepgram, Pinecone, AgentMail, WorkOS, the builder, records, apps | Only the Sprites API |
-| `hm-builder` | Nothing of the family's | The model | None |
+| `hm-builder` | No personal data | The model | None |
 | `hm-records` | A text cache | Box | None |
 | `hm-x-template-app` and four owner forks | The app kit | Nothing | None |
 | `hm-x-app-*` | One app's code and SQLite file | Its owner's documents service, if allowed | None |
@@ -65,7 +65,7 @@ The original is kept in your own Box folder. Pinecone finds the right page. When
 - `hub/papers.py`: compares a message with the facts in a saved paper. Plain code, no model.
 - `builder/server.py`: standard library HTTP service. The only process that calls the model. Writes `app.py`, `checks.json` and `about.json` from the kit documentation.
 - `kit/`: the app kit every generated app is written against. Tables, forms, totals, a voice entry button, and a documents reader. One SQLite file per app.
-- `records/server.py`: one service per family member, each bound to one Box folder, plus one for the hub.
+- `records/server.py`: one service per member, each bound to one Box folder, plus one for the hub.
 - `samples/`: an invented insurer's policy, an altered copy, and three text messages, used for testing and the guest demo.
 - `ops/setup.py`: creates or updates everything from this repo. `ops/checks/`: the platform and connector checks run before building.
 

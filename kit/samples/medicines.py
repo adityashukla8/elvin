@@ -1,5 +1,5 @@
 from kit import *
-app = App("Mum's medicines", "What to take today, and what is running low", icon="pill", look="rose")
+app = App("My medicines", "What to take today, and what is running low", icon="pill", look="rose")
 meds = app.table("meds", [("name", "text", "Medicine"), ("when", "choice", "When", ["Morning", "Afternoon", "Night"]), ("taken", "date", "Taken today"), ("left", "number", "Tablets left")])
 @app.page("/")
 def home(ctx):

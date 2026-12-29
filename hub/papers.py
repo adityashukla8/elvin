@@ -30,6 +30,13 @@ def is_question(text):
     return len(t) < 300 and "http" not in t.lower() and bool(ASKS.search(t) and MINE.search(t) and PAPER.search(t)) and not re.search(r"\b(this|safe|legit|scam|fake|genuine)\b|\b(make|build|create)\b.*\bapp\b", t, re.I)
 
 
+def wants_answer(text):
+    """Something asked about the contents of a file sent with it, beyond whether it is safe."""
+    t = (text or "").strip()
+    asks = ASKS.search(t) or re.search(r"\b(when|what|how (?:much|long|many)|which|who|does it|tell me)\b", t, re.I)
+    return 5 < len(t) < 600 and bool(asks and re.search(r"\b(when|how (?:much|long|many)|who|which|due|amount|premium|cover(?:s|ed)?|expir\w+|renew\w*|pay|cost|limit|number|call|claim|say|mean|about)\b", t, re.I))
+
+
 def dates_in(text):
     out = []
     for m in DATE.finditer(text or ""):

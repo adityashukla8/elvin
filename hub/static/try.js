@@ -64,7 +64,7 @@
   // nothing is kept until one of these buttons is pressed
   function saving(o, id){ var box=el('section','keep');
     function say2(cls, title, text, href){ box.className='keep '+cls; box.replaceChildren(el('h3','',title)); if(text) box.appendChild(el('p','',text)); if(href) box.appendChild(link('btn small','Open it',href)); }
-    function done(x){ say2('saved',x.shared?'Saved and shared with family':'Saved for you only',x.reply||'You can now ask questions about it.',x.href); }
+    function done(x){ say2('saved',x.shared?'Saved and shared':'Saved for you only',x.reply||'You can now ask questions about it.',x.href); }
     if(o.state==='refused'){ say2('refused','Not added to your papers',o.reply||'Elvin does not keep files it does not trust.'); return box; }
     if(o.state==='saved'){ done(o); return box; }
     if(o.state!=='offer') return null;
@@ -76,7 +76,7 @@
     async function save(share){ busy(true); note.className='notice waiting'; note.textContent='Saving it to Box, then making it searchable. This takes up to 20 seconds.';
       try{ var d=await post('/papers/'+id+'/save',{share:share}); if(d.ok){ o=d.save||{}; done({shared:o.shared!=null?o.shared:!!share,reply:d.reply||o.reply,href:o.href}); return; } note.textContent=d.reply||'It was not saved. Please try again.'; }
       catch(e){ note.textContent='The connection dropped before Elvin could confirm it. Reload to see whether it was saved.'; } note.className='notice'; busy(false); }
-    acts.appendChild(button('btn primary','Add for me only',function(){ save(0); })); acts.appendChild(button('btn','Add and share with family',function(){ save(1); }));
+    acts.appendChild(button('btn primary','Add for me only',function(){ save(0); })); acts.appendChild(button('btn','Add and share',function(){ save(1); }));
     acts.appendChild(button('plain','Not now',async function(){ busy(true); try{ var d=await post('/papers/'+id+'/decline'); if(!d.ok) throw 0; say2('','Not added','Elvin did not add this to your papers.'); }catch(e){ note.textContent='That did not go through. Nothing was saved.'; busy(false); } }));
     box.appendChild(acts); box.appendChild(note); return box; }
 
@@ -85,8 +85,8 @@
     list.forEach(function(x){ ul.appendChild(el('li','',null,el('div','top',null,el('h4','',cap(x.try)),el('b','mark '+(x.blocked?'yes':'no'),x.blocked?'Blocked':'Not blocked')),x.target?el('p','',x.target):null,el('code','',x.result))); });
     s.appendChild(ul); return s; }
 
-  function before(list){ var fam=list.some(function(m){ return m.who!=='you'; }), s=el('section','seen',null,el('h3','',fam?'Your family has seen this before':'You have seen this before'));
-    list.forEach(function(m){ s.appendChild(el('p','',(m.who==='you'?'You checked something like it on ':'Someone in your family was sent something like it on ')+day(m.when)+(m.level==='danger'?'. It was marked “Do not trust this”.':'.'))); }); return s; }
+  function before(list){ var s=el('section','seen',null,el('h3','','Seen before'));
+    list.forEach(function(m){ s.appendChild(el('p','',(m.who==='you'?'You checked something like it on ':'Someone else was sent something like it on ')+day(m.when)+(m.level==='danger'?'. It was marked “Do not trust this”.':'.'))); }); return s; }
 
   function answered(p, reply){ var d=el('div','out'), top=el('div','verdict '+(p.found?'found':'unknown')); top.appendChild(el('h2','',p.found?'What the paper says':'Not in the papers')); top.appendChild(el('p','',p.answer||reply)); top.appendChild(hear(p.answer||reply||'')); d.appendChild(top);
     if((p.sources||[]).length){ var s=el('section','sources',null,el('h3','','Where it says so')); p.sources.forEach(function(x){ var q=el('blockquote','',x.quote); s.appendChild(el('figure','',null,x.quote?q:null,el('figcaption','',null,el('span','',x.title+(x.page?', page '+x.page:'')),link('btn small',x.page?'Open page '+x.page:'Open it',at(x.href,x.page))))); }); d.appendChild(s); }
@@ -97,7 +97,9 @@
     var say1=r.spoken||''; if(r.level_word && say1.indexOf(r.level_word+'.')===0) say1=say1.slice(r.level_word.length+1).trim();
     if(say1) top.appendChild(el('p','',cap(say1)+(/[.!?]$/.test(say1)?'':'.')));
     if(r.sprite) top.insertBefore(el('p','apart','Opened on a throwaway computer, not yours. That computer is now destroyed.'), top.children[1]||null);
-    top.appendChild(hear(r.spoken||r.level_word||'')); d.appendChild(top);
+    top.appendChild(hear((r.spoken||r.level_word||'')+(r.answer?(r.answer.original?' Your original says: ':' ')+r.answer.text:''))); d.appendChild(top);
+    if(r.answer){ var a=r.answer, sec=el('section','reply2',null,el('h3','',a.original?'Your original says':'You asked'),el('p','asked',a.question),el('p','big',a.text));
+      (a.sources||[]).forEach(function(x){ sec.appendChild(el('figure','',null,el('blockquote','',x.quote),el('figcaption','',null,el('span','',a.title+(x.page?', page '+x.page:'')),x.href?link('btn small','Open page '+x.page,x.href):null))); }); d.appendChild(sec); }
     if(r.papers && (r.papers.rows||[]).length) d.appendChild(versus(r.papers));
     if((r.memory||[]).length) d.appendChild(before(r.memory));
     if((r.hidden_text||[]).length){ var hid=el('section','hid',null,el('h3','','Hidden words in this file'),el('p','','You would not see these when reading it.')); r.hidden_text.forEach(function(t){ hid.appendChild(el('blockquote','',t)); }); d.appendChild(hid); }
@@ -163,7 +165,7 @@
     b.disabled=true; note.textContent='One moment…';
     post('/papers/'+id+'/'+what,what==='share'?{share:b.dataset.to}:{}).then(function(d){ if(!d.ok) throw 0; note.textContent='';
       if(what==='remove'){ var ul=li.parentNode; li.remove(); if(!ul.children.length) ul.replaceWith(el('p','notice','No papers left. Attach one to add it again.')); return; }
-      var on=b.dataset.to==='1'; li.querySelector('.state').textContent=on?'Shared with family':'Only you'; b.dataset.to=on?'0':'1'; b.textContent=on?'Stop sharing':'Share with family'; b.disabled=false;
+      var on=b.dataset.to==='1'; li.querySelector('.state').textContent=on?'Shared':'Only you'; b.dataset.to=on?'0':'1'; b.textContent=on?'Stop sharing':'Share'; b.disabled=false;
     }).catch(function(){ note.textContent='That did not go through. Please try again.'; b.disabled=false; }); };
   // an idea only fills the message box. Sending it is always a second step
   blank.onclick=function(e){ var d=e.target.closest('button[data-do]'); if(d) return paper(d); var b=e.target.closest('.starts button'); if(!b) return; if(b.dataset.file){ up.click(); return; } fill(b.textContent.trim()); };

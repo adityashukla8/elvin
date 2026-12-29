@@ -116,9 +116,9 @@ def checkers():
 
 
 SAMPLES = {
-    "medicines": ("Mum", "meds", [("Amlodipine 5 mg", "Morning", 0, 21), ("Metformin 500 mg", "Morning", 0, 34), ("Vitamin D", "Afternoon", None, 5), ("Atorvastatin 10 mg", "Night", None, 18)], ["name", "when", "taken", "left"]),
-    "policies": ("Dad", "pol", [("Health cover", "Mum and Dad", 28400, 6, "Ravi, 98xxxxxx10"), ("Car insurance", "The blue car", 9150, 31, "Garage desk"), ("Term life", "Dad", 18200, 97, "Meera, 97xxxxxx22")], ["name", "covers", "premium", "due", "agent"]),
-    "spending": ("Son", "sp", [("Electricity bill", 3120, "Dad", -1), ("Vegetables", 640, "Mum", -2), ("Gas cylinder", 905, "Me", -4), ("School fees", 12500, "Dad", -8), ("Milk, monthly", 1860, "Mum", -10)], ["what", "amount", "who", "day"]),
+    "medicines": ("Guest", "meds", [("Amlodipine 5 mg", "Morning", 0, 21), ("Metformin 500 mg", "Morning", 0, 34), ("Vitamin D", "Afternoon", None, 5), ("Atorvastatin 10 mg", "Night", None, 18)], ["name", "when", "taken", "left"]),
+    "policies": ("Guest", "pol", [("Health cover", "Me", 28400, 6, "Ravi, 98xxxxxx10"), ("Car insurance", "The blue car", 9150, 31, "Garage desk"), ("Term life", "Me", 18200, 97, "Meera, 97xxxxxx22")], ["name", "covers", "premium", "due", "agent"]),
+    "spending": ("Guest", "sp", [("Electricity bill", 3120, "Bills", -1), ("Vegetables", 640, "Food", -2), ("Gas cylinder", 905, "Home", -4), ("Evening course", 12500, "Learning", -8), ("Milk, monthly", 1860, "Food", -10)], ["what", "amount", "kind", "day"]),
 }
 # Samples refill themselves with made-up rows once a day, so their dates never go stale.
 REFILL = """
@@ -255,7 +255,7 @@ def hub():
     own(H, "/home/sprite/hub")
     S.update(H, {"url_settings": {"auth": "public"}})
     pub = S.discovery(H)["data"]["sprite"]["services"].get("http", {}).get("public_url") or f"https://http--{H}--default--{ORG}.sprites.app"
-    keys = ["WORKOS_CLIENT_ID", "PINECONE_INDEX_NAME", "ELVIN_INBOX", "DAD_EMAIL", "MUM_EMAIL", "SON_EMAIL", "DAD_LANGUAGE", "MUM_LANGUAGE", "SON_LANGUAGE", "HUB_SESSION_SECRET", "HUB_SPRITES_TOKEN", "GUEST_BUILDS_PER_DAY", "GUEST_APP_TTL_HOURS", "HUB_TIMEZONE", "MODEL_NAME"]
+    keys = ["WORKOS_CLIENT_ID", "PINECONE_INDEX_NAME", "ELVIN_INBOX", "DAD_EMAIL", "MUM_EMAIL", "SON_EMAIL", "DAD_LANGUAGE", "MUM_LANGUAGE", "SON_LANGUAGE", "DAD_NAME", "MUM_NAME", "SON_NAME", "DAD_MAIL_ALSO", "MUM_MAIL_ALSO", "SON_MAIL_ALSO", "HUB_SESSION_SECRET", "HUB_SPRITES_TOKEN", "GUEST_BUILDS_PER_DAY", "GUEST_APP_TTL_HOURS", "HUB_TIMEZONE", "MODEL_NAME"]
     env = {k: E[k] for k in keys if E.get(k)}
     env.update({"HUB_PUBLIC_URL": pub, "PORT": "8080", "CURRENCY": E.get("CURRENCY", "₹"), "PATH": "/home/sprite/.local/bin:/usr/local/bin:/usr/bin:/bin"})
     S.put_service(H, "http", 8080, shell="cd /home/sprite/hub && /home/sprite/.local/bin/uvicorn app:app --host 0.0.0.0 --port 8080", env=env, description="Elvin hub: the family's front door")

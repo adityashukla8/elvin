@@ -28,7 +28,7 @@
       await until(function(s){ return s.back!==undefined; }); step('restore','Going back in time'); await wait(1500); $('b-count').textContent=st.back+' of '+st.files+' files back, in '+st.restored+' seconds';
       await until(function(s){ return s.step==='done'; }); await wait(1300); step('done',st.deleted?'Copy destroyed':'Copy finished');
       var f=$('b-facts'); f.replaceChildren(); var held=done-out-unsure;
-      $('b-verdict').textContent=out?out+' of '+done+' got out. Tell the family admin.':unsure?held+' of '+done+' blocked. '+unsure+' gave no proof either way.':done+' ways out. All '+done+' blocked.';
+      $('b-verdict').textContent=out?out+' of '+done+' got out. Tell the admin.':unsure?held+' of '+done+' blocked. '+unsure+' gave no proof either way.':done+' ways out. All '+done+' blocked.';
       fact(st.copied+' s','to copy the whole app'); fact(out+' of '+done,'attempts got out',out>0); fact(st.same?st.restored+' s':'Not matched',st.same?'to bring back every deleted file'+(st.opens?', and it opens':''):'files after going back',!st.same);
       fact(st.deleted?'Deleted':'Not yet deleted','the copy, secret and all',!st.deleted); fact(st.real_same?'Untouched':'Still yours',st.real_same?'your real app, file for file':'your real app, which was in use during the test');
       $('b-open').textContent=out?'Stop using this app until someone has looked at it.':(st.open||[]).length?'Doors left open on purpose, because this app needs them: '+st.open.join(', ')+'. The host blocks every other address.':'This app has no way to the internet at all. The rule is kept outside its computer, so nothing inside can change it.';
