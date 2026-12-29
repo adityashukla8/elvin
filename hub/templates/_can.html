@@ -8,29 +8,6 @@
 <div class="head"><h2>What Elvin can do</h2></div>
 
 <div class="part" data-tabs="hover">
-<div class="say"><h3>Opens anything, safely</h3><p>Elvin opens it on a throwaway computer instead of yours, and tells you what it found.</p></div>
-<div class="picks"><div class="rows" role="tablist" aria-orientation="vertical" aria-label="Things Elvin can open">
-{{ row('s1', true, 'M10 14a4 4 0 0 0 6 .4l3-3a4 4 0 0 0-5.700-5.700l-1.300 1.300M14 10a4 4 0 0 0-6-.4l-3 3a4 4 0 0 0 5.700 5.700l1.300-1.300', 'Links and messages', 'Where a link really goes, and what it asks for') }}
-{{ row('s2', false, 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h2v2h-2zM20 14v6h-6v-1', 'QR codes', 'What a code does, before you pay') }}
-{{ row('s3', false, 'M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8zM14 3v5h5M9 13h6M9 17h4', 'Files and documents', 'What is hidden inside a PDF, photo or zip') }}
-{{ row('s4', false, 'M8 2.500h8a2 2 0 0 1 2 2v15a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2v-15a2 2 0 0 1 2-2zM10.500 18.500h3', 'Apps', 'What an app wants access to, before you install it') }}
-{{ row('s5', false, 'M12 3l7 3v5.500c0 4.500-3 7.700-7 9.500-4-1.800-7-5-7-9.500V6zM8.800 12l2.300 2.300 4.200-4.500', 'Claims about your own papers', 'Whether a payment message matches your policy') }}
-</div>
-<p class="try"><a class="btn primary" href="/try?q=Meadowlark%20Health%3A%20your%20policy%20MHI-2026-448210%20lapses%20TODAY.%20Pay%20Rs%209%2C999%20now%20to%20keep%20your%20cover.%20Call%20%2B91%2055501%2000123%20or%20renew%20at%20meadowlark-renew.example">Check a sample message</a><a class="btn" href="/try?q=Does%20the%20sample%20policy%20cover%20cataract%20surgery%3F">Ask a sample policy</a></p></div>
-
-<div class="stage dark">
-<div class="shot" role="tabpanel" id="s1p" aria-labelledby="s1">{% call screen('In a real browser') %}<div class="look"><div class="item letter"><p>Your account will be suspended. Verify within 24 hours.</p><p class="addr">amaz<mark>0</mark>n-orders.co</p><i class="scan"></i></div><ul class="found">{{ bad('The address uses a zero in place of an “o”') }}{{ bad('It rushes you') }}</ul></div>{% endcall %}{{ says('danger','Do not trust this','This is not Amazon.') }}</div>
-
-<div class="shot" role="tabpanel" id="s2p" aria-labelledby="s2">{% call screen('Decoded only') %}<div class="look"><div class="item code"><svg viewBox="0 0 21 21" shape-rendering="crispEdges" aria-hidden="true"><path fill="currentColor" d="M0 0h7v7H0zM14 0h7v7h-7zM0 14h7v7H0zM9 0h2v1H9zM12 1h1v3h-1zM9 3h2v2H9zM8 6h1v2H8zM11 6h2v1h-2zM0 9h2v1H0zM3 8h2v2H3zM6 9h3v1H6zM10 9h3v2h-3zM15 8h1v3h-1zM17 9h4v1h-4zM1 12h4v1H1zM7 11h2v3H7zM12 12h4v1h-4zM18 11h1v3h-1zM9 15h2v3H9zM12 14h1v2h-1zM14 15h3v1h-3zM19 15h2v2h-2zM13 17h2v4h-2zM16 18h3v1h-3zM8 19h3v2H8zM17 20h4v1h-4z"/><path fill="#fff" d="M1 1h5v5H1zM15 1h5v5h-5zM1 15h5v5H1z"/><path fill="currentColor" d="M2 2h3v3H2zM16 2h3v3h-3zM2 16h3v3H2z"/></svg><p>“Scan to get your refund”</p><i class="scan"></i></div><ul class="found">{{ bad('It is a payment code for ₹2,500') }}{{ bad('The money would leave your account') }}</ul></div>{% endcall %}{{ says('caution','Be careful','You never scan a code to receive money.') }}</div>
-
-<div class="shot" role="tabpanel" id="s3p" aria-labelledby="s3">{% call screen('Internet off') %}<div class="look"><div class="item zip"><svg viewBox="0 0 150 128" fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><g class="out"><path fill="#fff" d="M46 6h44l16 16v62H46z"/><path d="M90 6v16h16M57 36h36M57 47h24"/></g><path fill="#ffc24b" d="M12 46h38l10 11h78v58a7 7 0 0 1-7 7H19a7 7 0 0 1-7-7z"/><path d="M104 57v10M104 73v6M104 85v6"/></svg><p>invoice.pdf<mark>.exe</mark></p><i class="scan"></i></div><ul class="found">{{ bad('A program named to look like a PDF') }}{{ bad('It was hidden inside a zip') }}</ul></div>{% endcall %}{{ says('danger','Do not trust this','This is a program, not an invoice.') }}</div>
-
-<div class="shot" role="tabpanel" id="s4p" aria-labelledby="s4">{% call screen('Not installed') %}<div class="look"><div class="item apk"><svg viewBox="0 0 96 96" fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><rect x="3" y="3" width="90" height="90" rx="22" fill="#ffc9a3"/><path fill="#fff" d="M48 22l26 13v27L48 75 22 62V35z"/><path d="M22 35l26 13 26-13M48 48v27M35 28.500l26 13"/></svg><p>Parcel Tracker</p><i class="scan"></i></div><ul class="found">{{ bad('It asks to read your text messages') }}{{ bad('It asks to control your screen') }}</ul></div>{% endcall %}{{ says('danger','Do not trust this','A parcel app needs neither.') }}</div>
-
-<div class="shot" role="tabpanel" id="s5p" aria-labelledby="s5">{% call screen('Beside your policy') %}<table class="match"><thead><tr><th scope="col"><span class="vh">Detail</span></th><th scope="col">Message</th><th scope="col">Your policy</th></tr></thead><tbody><tr><th scope="row">Due</th><td>Today</td><td>14 March</td></tr><tr><th scope="row">Amount</th><td>₹9,999</td><td>₹24,780</td></tr><tr><th scope="row">Policy no.</th><td>…448210</td><td>…448120</td></tr></tbody></table>{% endcall %}{{ says('danger','Do not trust this','Nothing in it matches your policy.') }}</div>
-</div></div>
-
-<div class="part flip" data-tabs="hover">
 <div class="say"><h3>Makes the app you ask for</h3><p>One sentence is enough. Each app is private, and runs on its own computer.</p></div>
 <div class="picks"><div class="rows" role="tablist" aria-orientation="vertical" aria-label="Things an app from Elvin can do">
 {{ row('a1', true, 'M4 6.500l1.500 1.500L8 5M4 13l1.500 1.500L8 11.500M4 19.500L5.500 21 8 18M12 7h8M12 13.500h8M12 20h8', 'Keep track', 'Lists, photos, totals and due dates') }}
@@ -51,6 +28,29 @@
 
 <div class="shot" role="tabpanel" id="a4p" aria-labelledby="a4"><p class="ask"><span>“Make the text bigger for Dad”</span></p>
 <div class="pair"><div class="ph1 old pop"><h4>Calls to make</h4><ul class="bare"><li><span>Plumber</span></li><li><span>Dentist</span></li><li><span>Aunt Rosa</span></li></ul><p class="tag">Now</p></div><div class="ph1 new"><h4>Calls to make</h4><ul class="bare big"><li><span>Plumber</span></li><li><span>Dentist</span></li><li><span>Aunt Rosa</span></li></ul><p class="tag">Copy</p><p class="act two2"><span>Keep</span><span>Drop</span></p></div></div></div>
+</div></div>
+
+<div class="part flip" data-tabs="hover">
+<div class="say"><h3>Opens anything, safely</h3><p>Elvin opens it on a throwaway computer instead of yours, and tells you what it found.</p></div>
+<div class="picks"><div class="rows" role="tablist" aria-orientation="vertical" aria-label="Things Elvin can open">
+{{ row('s1', true, 'M10 14a4 4 0 0 0 6 .4l3-3a4 4 0 0 0-5.700-5.700l-1.300 1.300M14 10a4 4 0 0 0-6-.4l-3 3a4 4 0 0 0 5.700 5.700l1.300-1.300', 'Links and messages', 'Where a link really goes, and what it asks for') }}
+{{ row('s2', false, 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h2v2h-2zM20 14v6h-6v-1', 'QR codes', 'What a code does, before you pay') }}
+{{ row('s3', false, 'M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8zM14 3v5h5M9 13h6M9 17h4', 'Files and documents', 'What is hidden inside a PDF, photo or zip') }}
+{{ row('s4', false, 'M8 2.500h8a2 2 0 0 1 2 2v15a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2v-15a2 2 0 0 1 2-2zM10.500 18.500h3', 'Apps', 'What an app wants access to, before you install it') }}
+{{ row('s5', false, 'M12 3l7 3v5.500c0 4.500-3 7.700-7 9.500-4-1.800-7-5-7-9.500V6zM8.800 12l2.300 2.300 4.200-4.500', 'Claims about your own papers', 'Whether a payment message matches your policy') }}
+</div>
+<p class="try"><a class="btn primary" href="/try?q=Meadowlark%20Health%3A%20your%20policy%20MHI-2026-448210%20lapses%20TODAY.%20Pay%20Rs%209%2C999%20now%20to%20keep%20your%20cover.%20Call%20%2B91%2055501%2000123%20or%20renew%20at%20meadowlark-renew.example">Check a sample message</a><a class="btn" href="/try?q=Does%20the%20sample%20policy%20cover%20cataract%20surgery%3F">Ask a sample policy</a></p></div>
+
+<div class="stage dark">
+<div class="shot" role="tabpanel" id="s1p" aria-labelledby="s1">{% call screen('In a real browser') %}<div class="look"><div class="item letter"><p>Your account will be suspended. Verify within 24 hours.</p><p class="addr">amaz<mark>0</mark>n-orders.co</p><i class="scan"></i></div><ul class="found">{{ bad('The address uses a zero in place of an “o”') }}{{ bad('It rushes you') }}</ul></div>{% endcall %}{{ says('danger','Do not trust this','This is not Amazon.') }}</div>
+
+<div class="shot" role="tabpanel" id="s2p" aria-labelledby="s2">{% call screen('Decoded only') %}<div class="look"><div class="item code"><svg viewBox="0 0 21 21" shape-rendering="crispEdges" aria-hidden="true"><path fill="currentColor" d="M0 0h7v7H0zM14 0h7v7h-7zM0 14h7v7H0zM9 0h2v1H9zM12 1h1v3h-1zM9 3h2v2H9zM8 6h1v2H8zM11 6h2v1h-2zM0 9h2v1H0zM3 8h2v2H3zM6 9h3v1H6zM10 9h3v2h-3zM15 8h1v3h-1zM17 9h4v1h-4zM1 12h4v1H1zM7 11h2v3H7zM12 12h4v1h-4zM18 11h1v3h-1zM9 15h2v3H9zM12 14h1v2h-1zM14 15h3v1h-3zM19 15h2v2h-2zM13 17h2v4h-2zM16 18h3v1h-3zM8 19h3v2H8zM17 20h4v1h-4z"/><path fill="#fff" d="M1 1h5v5H1zM15 1h5v5h-5zM1 15h5v5H1z"/><path fill="currentColor" d="M2 2h3v3H2zM16 2h3v3h-3zM2 16h3v3H2z"/></svg><p>“Scan to get your refund”</p><i class="scan"></i></div><ul class="found">{{ bad('It is a payment code for ₹2,500') }}{{ bad('The money would leave your account') }}</ul></div>{% endcall %}{{ says('caution','Be careful','You never scan a code to receive money.') }}</div>
+
+<div class="shot" role="tabpanel" id="s3p" aria-labelledby="s3">{% call screen('Internet off') %}<div class="look"><div class="item zip"><svg viewBox="0 0 150 128" fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><g class="out"><path fill="#fff" d="M46 6h44l16 16v62H46z"/><path d="M90 6v16h16M57 36h36M57 47h24"/></g><path fill="#ffc24b" d="M12 46h38l10 11h78v58a7 7 0 0 1-7 7H19a7 7 0 0 1-7-7z"/><path d="M104 57v10M104 73v6M104 85v6"/></svg><p>invoice.pdf<mark>.exe</mark></p><i class="scan"></i></div><ul class="found">{{ bad('A program named to look like a PDF') }}{{ bad('It was hidden inside a zip') }}</ul></div>{% endcall %}{{ says('danger','Do not trust this','This is a program, not an invoice.') }}</div>
+
+<div class="shot" role="tabpanel" id="s4p" aria-labelledby="s4">{% call screen('Not installed') %}<div class="look"><div class="item apk"><svg viewBox="0 0 96 96" fill="none" stroke="currentColor" stroke-width="3" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><rect x="3" y="3" width="90" height="90" rx="22" fill="#ffc9a3"/><path fill="#fff" d="M48 22l26 13v27L48 75 22 62V35z"/><path d="M22 35l26 13 26-13M48 48v27M35 28.500l26 13"/></svg><p>Parcel Tracker</p><i class="scan"></i></div><ul class="found">{{ bad('It asks to read your text messages') }}{{ bad('It asks to control your screen') }}</ul></div>{% endcall %}{{ says('danger','Do not trust this','A parcel app needs neither.') }}</div>
+
+<div class="shot" role="tabpanel" id="s5p" aria-labelledby="s5">{% call screen('Beside your policy') %}<table class="match"><thead><tr><th scope="col"><span class="vh">Detail</span></th><th scope="col">Message</th><th scope="col">Your policy</th></tr></thead><tbody><tr><th scope="row">Due</th><td>Today</td><td>14 March</td></tr><tr><th scope="row">Amount</th><td>₹9,999</td><td>₹24,780</td></tr><tr><th scope="row">Policy no.</th><td>…448210</td><td>…448120</td></tr></tbody></table>{% endcall %}{{ says('danger','Do not trust this','Nothing in it matches your policy.') }}</div>
 </div></div>
 
 <p class="limit"><b>These are examples.</b> Elvin can miss things. For money or passwords, call the company on a number you already have.</p>
