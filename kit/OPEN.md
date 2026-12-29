@@ -25,6 +25,7 @@ def summary():
 
 ## page.html
 A complete document. The helper `Elvin` is already there before your scripts run. Every call returns a promise that rejects with an Error whose message can be shown as it is.
+- node.append() and replaceChildren() take elements one by one. A list needs ...list, and an empty one needs [] and never null. Otherwise the page prints [object HTMLDivElement] or null, and the test fails.
 - Data: Elvin.rows("plants"), Elvin.add("plants", {name}), Elvin.update("plants", id, {watered}), Elvin.remove("plants", id). add and update return the row.
 - Small settings and saved state: Elvin.get("best", 0), Elvin.set("best", 12). Any JSON value.
 - Server work: Elvin.run("weather", {}).

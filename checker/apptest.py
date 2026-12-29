@@ -118,6 +118,18 @@ def step(page, s, i):
     return None
 
 
+LEAK = """()=>{ const w=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT), out=[]; let n;
+  while(out.length<3&&(n=w.nextNode())){ const t=n.data.trim(), p=n.parentElement; if(!/\\[object [A-Z]\\w+\\]|^(null|undefined|NaN)$/.test(t)||!p||p.closest('script,style,textarea,pre,code')||!p.getClientRects().length) continue; out.push(t.slice(0,60)+' in "'+(p.closest('section,article,li,main')||p).innerText.trim().replace(/\\s+/g,' ').slice(0,80)+'"'); } return out; }"""
+
+
+def leaks(page):
+    """Code showing where words should be, such as a list handed to append() whole, which prints [object HTMLDivElement]."""
+    try:
+        return [f"the page shows code instead of words: {t}. Pass elements to append() one by one, and leave out what is empty" for t in page.evaluate(LEAK)]
+    except Exception:  # the page was moving on
+        return []
+
+
 def side_by_side():
     """The first screen, the screen after the checks and the wide one in one picture, for a look by the builder."""
     from PIL import Image
@@ -193,6 +205,7 @@ def main():
             for i, s in enumerate(checks[:20]):
                 live.settle(page)
                 refused()
+                errs += leaks(page)
                 bad = step(page, s, i)
                 if bad:
                     errs.append(bad)
@@ -202,6 +215,7 @@ def main():
             errs += live.problems([h for h in os.environ.get("WEB_HOSTS", "").split(",") if h])
             if checks:
                 page.wait_for_timeout(1200)
+                errs += leaks(page)
                 page.screenshot(path=os.path.join(APP, "after.jpg"), type="jpeg", quality=60)
             wide = b.new_page(viewport={"width": 1280, "height": 800})
             watch(wide, "a computer")
@@ -210,6 +224,7 @@ def main():
             wide.screenshot(path=os.path.join(APP, "wide.jpg"), type="jpeg", quality=70)
             if flat(os.path.join(APP, "wide.jpg")):
                 errs.append("the first screen on a computer is empty")
+            errs += leaks(wide)
             refused()
             b.close()
             side_by_side()
