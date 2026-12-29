@@ -48,6 +48,4 @@
       Promise.all(isl.getAnimations({subtree:true}).map(function(a){ return a.finished; })).then(function(){ if(mine===round) ctl.textContent='Play it again'; },function(){}); };
     ctl.onclick=function(){ if(ctl.textContent==='Play it again') return play(); ctl.textContent=isl.classList.toggle('halt')?'Resume':'Pause'; };
     var eye=new IntersectionObserver(function(es){ es.forEach(function(e){ e.target.parentNode.classList.toggle('inview',e.isIntersecting); }); },{threshold:.5}); isl.querySelectorAll('.view').forEach(function(v){ eye.observe(v); }); play(); }
-  // permission card: internet test
-  var nt=$('#nettest'); if(nt){ nt.addEventListener('click', async function(){ var out=$('#netout'); out.textContent='Trying…'; nt.disabled=true; try{ var d=await (await fetch('/apps/'+nt.dataset.slug+'/internet-test',{method:'POST'})).json(); var r=d.result||{}; out.textContent = r.reached_internet ? 'It reached a site it should not. Tell the family admin.' : r.reached_internet===false ? 'Blocked, as it should be. The app tried example.com and the host refused.' : 'The app did not answer. Try again in a few seconds.'; }catch(e){ out.textContent='Could not run the test.'; } nt.disabled=false; }); }
 })();

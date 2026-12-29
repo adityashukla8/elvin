@@ -241,7 +241,7 @@ def hub():
     if busy not in ("", "0") and "--force" not in sys.argv:
         sys.exit(f"{busy} job(s) are running and a restart would interrupt them. Try again shortly, or add --force.")
     S.exec(H, "python3 -c 'import fastapi, uvicorn, jinja2, multipart' 2>/dev/null || python3 -m pip install --quiet --user fastapi uvicorn jinja2 python-multipart", timeout_ms=400000)
-    files = {"app.py": "hub/app.py", "services.py": "hub/services.py", "router.py": "hub/router.py", "papers.py": "hub/papers.py", "spritesapi.py": "ops/spritesapi.py", "kit/KIT.md": "kit/KIT.md", "kit/OPEN.md": "kit/OPEN.md"}
+    files = {"app.py": "hub/app.py", "services.py": "hub/services.py", "router.py": "hub/router.py", "breakout.py": "hub/breakout.py", "papers.py": "hub/papers.py", "spritesapi.py": "ops/spritesapi.py", "kit/KIT.md": "kit/KIT.md", "kit/OPEN.md": "kit/OPEN.md"}
     files.update({f"kit/{f}": f"kit/{f}" for f in KIT})
     for base, _, names in os.walk(os.path.join(ROOT, "hub/static")):
         for n in names:

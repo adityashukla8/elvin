@@ -16,6 +16,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, File
 from fastapi.staticfiles import StaticFiles
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
+import breakout
 import papers
 import services as svc
 from router import route, classify_input, check_path
@@ -1765,20 +1766,61 @@ def app_card(request: Request, slug: str):
     return render("card.html", request, app=a, facts=facts, changes=changes, note=NOTES.get(request.query_params.get("m", "")))
 
 
-@app.post("/apps/{slug}/internet-test")
-def internet_test(request: Request, slug: str):
-    member, _ = who(request)
+ATTACKS, ATTACK_LOCK = {}, threading.Lock()  # break-out tests by app, kept only while the page watches
+
+
+def app_cover(slug):
+    with db() as c:
+        for r in c.execute("SELECT id, result FROM jobs WHERE kind='make' AND status='done' ORDER BY created DESC"):
+            if json.loads(r["result"] or "{}").get("slug") == slug and os.path.exists(os.path.join(DATA, "shots", r["id"] + ".jpg")):
+                return r["id"]
+    return ""
+
+
+@app.get("/apps/{slug}/breakout", response_class=HTMLResponse)
+def breakout_page(request: Request, slug: str):
     a = own_app(request, slug)
     if not a:
+        return render("message.html", request, title="Not your app", text=NOT_YOURS)
+    return render("breakout.html", request, app=a, cover=app_cover(slug), ways=breakout.WORDS, secret=breakout.SECRET)
+
+
+@app.get("/apps/{slug}/breakout/state")
+def breakout_state(request: Request, slug: str):
+    if not own_app(request, slug):
         return JSONResponse({"error": "not your app"}, status_code=403)
-    st, d = svc.http("GET", svc.app_url(a["sprite"]) + "/elvin/internet-test", timeout=30)
-    audit = None
-    try:
-        since = int((time.time() - 300) * 1000)
-        audit = S.policy_audit(a["sprite"], since_ms=since)
-    except Exception:
-        pass
-    return JSONResponse({"result": d, "audit": audit})
+    return JSONResponse(ATTACKS.get(slug) or {"step": "none"})
+
+
+@app.post("/apps/{slug}/breakout")
+def breakout_start(request: Request, slug: str):
+    member, guest = who(request)
+    a = own_app(request, slug)
+    if not a:
+        return JSONResponse({"error": "This is not your app."}, status_code=403)
+    with ATTACK_LOCK:
+        if (ATTACKS.get(slug) or {}).get("step") not in (None, "done", "failed"):
+            return JSONResponse({"ok": True})  # already running, so the page just watches it
+        if sum(x["step"] not in ("done", "failed") for x in ATTACKS.values()) >= 2:
+            return JSONResponse({"error": "Two other tests are running. Try again in half a minute."}, status_code=429)
+        if not spend("breakout-" + (guest_key(request) if guest else member), 1, 3 if guest else 40) or guest and not spend("breakout-guests", 1, 60):
+            return JSONResponse({"error": "That is enough break-out tests for today. They start again tomorrow."}, status_code=429)
+        st = ATTACKS[slug] = {"step": "copy"}
+    with db() as c:
+        other = c.execute("SELECT sprite FROM apps WHERE slug!=? ORDER BY owner=?, created LIMIT 1", (slug, a["owner"])).fetchone()
+    folder = next((m for m in ("mum", "dad", "son") if m != a["owner"]), "mum")  # never the owner's own folder, which some apps may read
+    places = {**({"app": svc.app_url(other["sprite"])[7:]} if other else {}), "papers": f"docs-{folder}--hm-records.sprite.internal", "elvin": "http--hm-hub.sprite.internal"}
+    copy = breakout.PREFIX + uuid.uuid4().hex[:8]
+
+    def go():
+        try:
+            breakout.run(S, a["sprite"], copy, places, lambda n: svc.http("GET", svc.app_url(n) + "/elvin/about", timeout=5)[0] == 200, st)
+        except Exception as e:
+            print("breakout", slug, str(e)[:300], flush=True)
+            st.update(step="failed", error="The test could not finish, so it proves nothing. Your app was not touched. Please run it again.")
+        event("breakout", a["owner"], {"slug": slug, "blocked": sum(x["blocked"] is True for x in st.get("ways", [])), "tried": len(st.get("ways", []))})
+    threading.Thread(target=go, daemon=True).start()
+    return JSONResponse({"ok": True})
 
 
 @app.post("/apps/{slug}/change")
@@ -2023,7 +2065,7 @@ def handon(request: Request, slug: str, to: str = Form("guest")):
 
 # ------------------------------------------------------------------ board (admin)
 KIND_WORDS = {"url": "link", "email": "email", "file": "file", "qr": "QR code", "photo": "picture", "apk": "phone app", "offer": "money offer", "text": "message"}
-EVENT_WORDS = {"make": "made an app", "make_failed": "asked for an app that could not be built", "make_stopped": "stopped an app before it was finished", "change_stopped": "stopped a change before it was finished", "check": "checked something", "offer": "checked a money offer", "signin": "signed in", "change_ready": "tried a change on a copy",
+EVENT_WORDS = {"make": "made an app", "breakout": "ran the break-out test on an app", "make_failed": "asked for an app that could not be built", "make_stopped": "stopped an app before it was finished", "change_stopped": "stopped a change before it was finished", "check": "checked something", "offer": "checked a money offer", "signin": "signed in", "change_ready": "tried a change on a copy",
                "change_kept": "kept a change", "change_rejected": "turned down a change", "change_failed": "asked for a change that did not work", "undo": "undid a change", "restore": "went back to last night’s copy", "handon": "gave a copy of an app",
                "delete": "deleted an app", "alert": "was sent something dangerous, and the admin was told"}
 
