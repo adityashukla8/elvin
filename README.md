@@ -7,11 +7,14 @@ Code written by AI and files sent by strangers have the same problem: neither sh
 Built for [Fly.io Hack-mas 2026](https://fly.io/hackmas/) on Sprites 2, by one person.
 
 - Live: `https://http--hm-hub--default--aditya-shukla-772.sprites.app` (guests need no sign-in)
+- Sample apps, open to anyone: a globe of paintings, a history timeline, timesheets and payroll for a team of 30 invented people, explainer videos, medicines, policies and spending, all linked from the home page
 - Numbers: see [Numbers](#numbers) below, measured on our own accounts
 
 ## What Elvin does
 
-**Makes small apps.** Ask in one sentence, typed or spoken. Elvin writes the app, tests it, repairs what fails, and gives it its own Sprite with a deny-all or allowlisted network. A change is tried on a fork of the live app with its data, then kept or dropped. Undo puts the last version back, and "Back to last night" restores the nightly checkpoint.
+**Makes small apps.** Ask in one sentence, typed or spoken. Elvin writes the app, tests it, repairs what fails, and gives it its own Sprite with a deny-all or allowlisted network. A change is tried on a fork of the live app with its data, then kept or dropped. Undo puts the last version back, and "Back to last night" restores the nightly checkpoint. An app can keep records, draw charts and 3D scenes, use AI, read aloud and take spoken entries.
+
+**Tests its own apps for leaks.** Security Test copies an app onto a Sprite of its own and runs hostile code in the copy. The code tries to send a made-up secret out, reach the other Sprites and change its own network lock, then deletes every file it can. The copy is put back from a checkpoint and thrown away. The real app is only read.
 
 **Checks what people send you.**
 
@@ -29,17 +32,16 @@ Code decides the verdict from what it saw. The model only words it. The Sprite i
 
 - ask about it, and get an answer with the page it came from
 - have a payment message compared with it, field by field: policy number, due date, amount, phone number
-- keep it to yourself, or share it with the other members
 
-The original is kept in your own Box folder. Pinecone finds the right page. Send the same trick again and it is recognised. Other members are warned too.
+The original is kept in your own Box folder. Pinecone finds the right page. Send the same trick again and it is recognised.
 
 ## Why this needs Sprites
 
 | Sprites feature | The job it does here |
 | --- | --- |
-| Fork from a checkpoint | One fresh computer per check, one per app, one per proposed change. A check starts in about 2 seconds |
+| Fork from a checkpoint | One fresh computer per check, one per app, one per proposed change, one per security test. A check starts in about 2 seconds |
 | Egress policy enforced on the host | Apps and file checks cannot reach the internet. The app's permission card has a button that tries, and shows the refusal |
-| Service grants by label | An app can read its owner's documents service and nothing else. Asking for another member's folder is refused by the platform, not by our code |
+| Service grants by label | An app can read its owner's documents service and nothing else. Asking for another person's folder is refused by the platform, not by our code |
 | Connectors | Box, Deepgram, Pinecone, AgentMail and WorkOS are reached through the gateway. No key is on any Sprite. Each connector is limited to one Sprite name prefix |
 | Narrow token | The hub holds one token limited to names starting `hm-x-`. It cannot touch the hub, the builder or the records Sprite, cannot change labels, spend limits or grants |
 | Checkpoint and restore | Nightly copies of every app, and the "back to last night" button |
@@ -54,8 +56,8 @@ The original is kept in your own Box folder. Pinecone finds the right page. Send
 | `hm-hub` | Sessions, the registry, screenshots, audio | Deepgram, Pinecone, AgentMail, WorkOS, the builder, records, apps | Only the Sprites API |
 | `hm-builder` | No personal data | The model | None |
 | `hm-records` | A text cache | Box | None |
-| `hm-x-template-app` and four owner forks | The app kit | Nothing | None |
-| `hm-x-app-*` | One app's code and SQLite file | Its owner's documents service, if allowed | None |
+| `hm-x-template-app-*` | The app kit | Nothing | None |
+| `hm-x-app-*` | One app's code and SQLite file | Its owner's documents service, if allowed | None, or only the sites it was made with |
 | `hm-x-template-check`, `-sealed` | The checker and a browser | Nothing | Open, or none |
 
 ## How it works
@@ -64,8 +66,8 @@ The original is kept in your own Box folder. Pinecone finds the right page. Send
 - `checker/run.py`: Playwright for pages, zbar for QR codes, pyaxmlparser for app files, poppler for PDFs, the standard library for email. Every verdict is a code rule in `classify_url`, `check_file`, `check_qr`, `check_email`.
 - `hub/papers.py`: compares a message with the facts in a saved paper. Plain code, no model.
 - `builder/server.py`: standard library HTTP service. The only process that calls the model. Writes `app.py`, `checks.json` and `about.json` from the kit documentation.
-- `kit/`: the app kit every generated app is written against. Tables, forms, totals, a voice entry button, and a documents reader. One SQLite file per app.
-- `records/server.py`: one service per member, each bound to one Box folder, plus one for the hub.
+- `kit/`: the app kit every generated app is written against. Tables, forms, totals, spoken entries, reading aloud, AI answers, and a documents reader. One SQLite file per app. In a public sample, each visitor gets a private copy of that file for two days.
+- `records/server.py`: one service per person, each bound to one Box folder, plus one for the hub.
 - `samples/`: an invented insurer's policy, an altered copy, and three text messages, used for testing and the guest demo.
 - `ops/setup.py`: creates or updates everything from this repo. `ops/checks/`: the platform and connector checks run before building.
 

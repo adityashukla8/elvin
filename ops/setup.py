@@ -183,7 +183,10 @@ OPEN_SAMPLES = {
     "volcano": ("son-tap-discover-3d", "A small child, about 3 to 6, with a grown-up helping to type"),
     "timeline": ("dad-history-timeline", "An adult who is curious about history"),
     "watch": ("mum-paste-and-watch", "An adult who wants to grasp long or tricky text quickly"),
+    "payroll": ("son-timesheet-payroll", "A manager running timesheets and payroll for a team of 30 invented people"),
 }
+# The payroll entries end on this day, so its public copy stays on it. Otherwise this week and this month would soon be empty.
+SAMPLE_DAY = {"payroll": ("const today=()=>ymd(new Date());", 'const today=()=>"2026-12-30";')}
 
 
 def open_samples():
@@ -203,6 +206,11 @@ def open_samples():
         S.set_policy(sp, [{"domain": h, "action": "allow"} for h in plan.get("web") or []] + S.DENY_ALL)
         push_kit(sp, "/home/sprite/app/kit")
         S.exec(sp, "python3 -c \"import sqlite3; c = sqlite3.connect('/home/sprite/app/data/app.db'); c.execute('DROP TABLE IF EXISTS bills'); c.commit(); c.execute('VACUUM')\"; rm -rf /home/sprite/app/data/visitors", timeout_ms=30000)
+        if n in SAMPLE_DAY:
+            page, (was, now) = f"/home/sprite/app/versions/{current}/page.html", SAMPLE_DAY[n]
+            html = S.exec(sp, "cat " + page, timeout_ms=20000)["stdout"]
+            assert html.count(was) + html.count(now) == 1, sp + " works out today in another way now"
+            S.write_file(sp, page, html.replace(was, now))
         own(sp, "/home/sprite/app")
         S.put_service(sp, "http", 8080, shell="python3 /home/sprite/app/kit/serve.py", env={"APP_DIR": "/home/sprite/app", "PORT": "8080", "OWNER": "Guest", "CURRENCY": E.get("CURRENCY", "₹"), "WEB_HOSTS": ",".join(plan.get("web") or []), "VISITORS": "1"}, description="Elvin sample app")
         S.restart_service(sp, "http")
