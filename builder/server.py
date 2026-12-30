@@ -186,7 +186,7 @@ Reply with JSON only.
  "design": str (the look for these people and this subject, 30-70 words: colour, type, how dense, what kind of pictures, one visual idea from the subject, and what to leave out),
  "tables": [{"name": str, "fields": [{"name": str, "type": "text"|"number"|"money"|"date"|"bool"|"choice"|"note", "label": str, "choices": [str]?}]}] (may be empty),
  "web": [str] (host names the app must read, from the list below or a site the member wrote in the request, [] if none),
- "voice": bool (true if the app reads anything aloud),
+ "voice": bool (true if the app reads anything aloud, or the member speaks to it),
  "ai": bool (true only if a feature needs language understanding, writing or looking at a photo while the app is in use),
  "remind": bool (true only if the app should email the member at set times),
  "needs_docs": bool (true only if the app must read the member's own documents folder. Such an app gets no internet, so web must be []),
@@ -209,7 +209,7 @@ The toolkit, to combine in any way or leave aside. None of it is an app, and the
 - three styles with moods, drawings, painted scenes and photographs. 3D with solids, models whose parts can be pressed, a globe, rooms and places to walk through. Maps, charts, physics, canvas, sound.
 - narrated animated scenes with captions that can be saved as a video. A long painted land to scroll through with things placed along it. A 2D engine that safely runs interactive pieces written while the app is in use.
 - AI that returns text, or structured content in any shape the app defines, including new 3D models, animated scenes and playable pieces. So an app can make new things from whatever the member types. Prefer that to a fixed set written in advance when the request is open ended.
-- a natural voice reading aloud, photos, reminders, storage, live data and Wikipedia look-ups with pictures.
+- a natural voice reading aloud, spoken entry that turns speech into words, photos, reminders, storage, live data and Wikipedia look-ups with pictures.
 Keep what the member makes, so it is there next time.
 
 Public sources that need no key: api.open-meteo.com (weather), geocoding-api.open-meteo.com (place names to coordinates), air-quality-api.open-meteo.com, en.wikipedia.org (articles, summaries with pictures, other languages by subdomain), commons.wikimedia.org (pictures by search or by category, quick), query.wikidata.org (facts by SPARQL: slow and strict, good for small exact questions, never for ranking everything in a country), restcountries.com, api.frankfurter.dev (exchange rates), date.nager.at (public holidays, not India), openlibrary.org (books, covers), www.themealdb.com (recipes), world.openfoodfacts.org (food by barcode), nominatim.openstreetmap.org (address search), tile.openstreetmap.org (map pictures), router.project-osrm.org (driving routes), musicbrainz.org, itunes.apple.com (songs, podcasts, 30 second previews), openaccess-api.clevelandart.org (artworks with pictures), images-api.nasa.gov, api.dictionaryapi.dev (English words), earthquake.usgs.gov, opentdb.com (quiz questions), api.tvmaze.com, api.mfapi.in (Indian mutual fund prices), feeds.bbci.co.uk (news), api.coingecko.com (crypto prices).

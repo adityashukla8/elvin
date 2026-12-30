@@ -183,6 +183,33 @@ class PhotoAndShape(unittest.TestCase):
         self.assertIn("if(o.image) b.image=await photo(o.image); var d=await call('api/ai',b), t", page)
 
 
+class SpokenEntry(unittest.TestCase):
+    """An app hears only what is sent to its own address, only if it was made to listen, and within its daily limit."""
+    def hub(self, heard=("two hours on design", None), full=None):
+        src, self.sent = open(os.path.join(ROOT, "hub/app.py")).read(), []
+        svc = type("S", (), {"transcribe": staticmethod(lambda b, k, l: self.sent.append(k) or heard)})
+        env = {"json": json, "svc": svc, "MEMBERS": {}, "spend_app": lambda *a, **k: full}
+        exec(re.search(r"def app_listen.*?(?=\n\n\ndef )", src, re.S).group(0), env)
+        return lambda body, kind="audio/webm": (lambda r: (r[0], json.loads(r[1])))(env["app_listen"]({"slug": "x", "owner": "son"}, body, kind))
+
+    def test_words_come_back(self):
+        hear = self.hub()
+        self.assertEqual(hear(b"x"), (200, {"text": "two hours on design"}))
+        hear(b"x", "text/html\r\nx: y")
+        self.assertEqual(self.sent, ["audio/webm", "audio/webm"])
+
+    def test_silence_size_and_limit(self):
+        self.assertEqual(self.hub(("", None))(b"x")[0], 422)
+        self.assertEqual(self.hub((None, "voice service answered 500"))(b"x")[0], 502)
+        self.assertEqual(self.hub()(b"x" * 3_000_001)[0], 400)
+        self.assertEqual(self.hub(full="Enough for today.")(b"x"), (429, {"error": "Enough for today."}))
+        self.assertEqual(self.sent, [])
+
+    def test_only_apps_made_for_voice(self):
+        src = open(os.path.join(ROOT, "hub/app.py")).read()
+        self.assertRegex(src, r'path == "api/listen" and method == "POST":\n\s+return app_listen\(.*\) if plan.get\("voice"\)')
+
+
 class WikimediaPictures(unittest.TestCase):
     """Wikimedia refuses originals and odd widths to programs, so the kit asks for a width it serves."""
     def test_widths(self):

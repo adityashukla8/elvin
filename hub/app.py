@@ -1558,7 +1558,7 @@ def spend_app(a, n, ip, voice=False):
     slug = ("voice:" if voice else "") + a["slug"]
     if a["owner"] != "sample":
         most = (12000 if a["owner"] == "guest" else 60000) if voice else (15 if a["owner"] == "guest" else 80)
-        return None if spend(slug, n, most) else "This app has used its reading aloud for today." if voice else "This app has used its AI for today. It works again tomorrow."
+        return None if spend(slug, n, most) else "This app has used its voice for today." if voice else "This app has used its AI for today. It works again tomorrow."
     if not spend(("try-voice-" if voice else "try-") + (ip or "?"), n, SAMPLE_VOICE_EACH if voice else SAMPLE_AI_EACH):
         return "You have used today's tries of the samples. What is already made still opens. Ask Elvin for an app of your own."
     return None if spend(slug, n, SAMPLE_VOICE if voice else SAMPLE_AI) else "This sample has been used a lot today, so it cannot make new things until tomorrow. What is already made still opens."
@@ -1580,6 +1580,20 @@ def app_speak(a, body, ip=None):
             return 503, b'{"error":"The voice did not answer."}', "application/json"
         open(p, "wb").write(b)
     return 200, open(p, "rb").read(), "audio/mpeg"
+
+
+def app_listen(a, body, kind="", ip=None):
+    """Turns a short recording made in an app into words. The recording is not kept."""
+    said = lambda st, d: (st, json.dumps(d).encode(), "application/json")
+    if not body or len(body) > 3_000_000:
+        return said(400, {"error": "Speak for up to a minute, then press stop."})
+    no = spend_app(a, 300, ip, voice=True)
+    if no:
+        return said(429, {"error": no})
+    text, err = svc.transcribe(body, kind if kind in ("audio/webm", "audio/mp4", "audio/ogg", "audio/wav") else "audio/webm", MEMBERS.get(a["owner"], {}).get("lang", "en"))
+    if err or not (text or "").strip():
+        return said(502 if err and err != "nothing heard" else 422, {"error": "Nothing was heard. Try again, or type instead." if not err or err == "nothing heard" else "The voice service did not answer. Type instead."})
+    return said(200, {"text": text.strip()[:4000]})
 
 
 def kept_answer(a, d, prompt, image):
@@ -1710,6 +1724,8 @@ def open_app_call(token, method, path, query, body, ctype, ip=None):
             return app_speak(a, body, ip) if plan.get("voice") else (403, b'{"error":"This app was not made to read aloud. Ask Elvin to add it."}', "application/json")
         except (ValueError, TypeError, AttributeError):
             return 400, b'{"error":"That did not work."}', "application/json"
+    if path == "api/listen" and method == "POST":
+        return app_listen(a, body, parse_qs(query).get("type", [""])[0], ip) if plan.get("voice") else (403, b'{"error":"This app was not made to listen. Ask Elvin to add it."}', "application/json")
     if path in ("api/ai", "api/remind"):
         if not plan.get(path[4:]):
             st, out = 403, {"error": "This app was not made with that. Ask Elvin to add it."}

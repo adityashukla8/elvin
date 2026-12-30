@@ -910,6 +910,8 @@ class App:
             return wiki([str(t) for t in d.get("titles") or []][:60], str(d.get("lang") or "en"))
         if what == "docs":
             return {"text": self.docs.text(query["id"])} if query.get("id") else self.docs.list()
+        if what == "listen" and TESTING:
+            return {"text": "This is a test sentence."}
         if what == "speak" and TESTING:  # a moment of silence
             return 200, "audio/wav", b"RIFF" + (36 + 9600).to_bytes(4, "little") + b"WAVEfmt \x10\0\0\0\1\0\1\0\x40\x1f\0\0\x80\x3e\0\0\2\0\x10\0data" + (9600).to_bytes(4, "little") + bytes(9600)
         if what in ("ai", "remind") and TESTING:  # the hub answers these for a real app
