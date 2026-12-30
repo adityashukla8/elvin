@@ -205,6 +205,13 @@ class SpokenEntry(unittest.TestCase):
         self.assertEqual(self.hub(full="Enough for today.")(b"x"), (429, {"error": "Enough for today."}))
         self.assertEqual(self.sent, [])
 
+    def test_the_microphone_opens_only_after_a_press_and_shows(self):
+        page = open(os.path.join(ROOT, "hub/static/frame.js")).read()
+        self.assertLess(page.index("userActivation.isActive"), page.index("getUserMedia({audio:true})"))
+        self.assertIn("e.source!==frame.contentWindow", page)
+        self.assertIn("sign.hidden=false", page)
+        self.assertIn("{% if voice %}<script", open(os.path.join(ROOT, "hub/templates/frame.html")).read())
+
     def test_only_apps_made_for_voice(self):
         src = open(os.path.join(ROOT, "hub/app.py")).read()
         self.assertRegex(src, r'path == "api/listen" and method == "POST":\n\s+return app_listen\(.*\) if plan.get\("voice"\)')

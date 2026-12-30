@@ -1531,9 +1531,12 @@ def read_pass(token):
 
 def open_frame(request, kind, ref, member, title, back):
     base = f"{PUBLIC_URL or str(request.base_url).rstrip('/')}/x/{app_pass(kind, ref, member)}/"
-    r = render("frame.html", request, src=base, title=title, back=back, sandbox=openpage.SANDBOX, allow=openpage.ALLOW, sample=member.startswith("v-"))
+    opened = read_pass(app_pass(kind, ref, member))
+    voice = bool(opened and opened[2].get("voice"))
+    me = "'self'" if voice else "'none'"  # only the recorder in static/frame.js, and only around an app that listens
+    r = render("frame.html", request, voice=voice, src=base, title=title, back=back, sandbox=openpage.SANDBOX, allow=openpage.ALLOW, sample=member.startswith("v-"))
     # the frame may show this one app and nothing else, so the page inside cannot send itself elsewhere
-    r.headers["Content-Security-Policy"] = f"default-src 'none'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self'; frame-src {base}; base-uri 'none'; form-action 'none'; frame-ancestors 'self'"
+    r.headers["Content-Security-Policy"] = f"default-src 'none'; script-src {me}; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self'; frame-src {base}; base-uri 'none'; form-action 'none'; frame-ancestors 'self'"
     r.headers["Referrer-Policy"] = "no-referrer"
     return r
 

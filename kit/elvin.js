@@ -28,16 +28,19 @@
   async function photo(p){ return dataUrl(await shrink(typeof p==='string'?await (await fetch(p)).blob():p,1200)); }
   async function make(prompt,o){ var b={prompt:prompt,shape:o.shape}; if(o.image) b.image=await photo(o.image); var d=await call('api/ai',b), t=Date.now();
     while(d.job){ if(Date.now()-t>420000) throw new Error('That took too long. Try again.'); await wait(1600); d=await call('api/ai?job='+d.job); } return d.data; }
-  // ---- listening: the recording goes to this app's own address, and comes back as words
+  // ---- listening: the page around the app records after a press, and this app's own address turns it into words
   async function listen(){
-    if(!navigator.mediaDevices||!window.MediaRecorder) throw new Error('This browser cannot record. Type instead.');
-    hush(); var st, parts=[], said;
-    try{ st=await navigator.mediaDevices.getUserMedia({audio:true}); }catch(e){ throw new Error('The microphone is not allowed here. Type instead.'); }
-    var r=new MediaRecorder(st), over=new Promise(function(ok){ r.onstop=ok; }), end=function(){ if(r.state!=='inactive') r.stop(); st.getTracks().forEach(function(t){ t.stop(); }); };
-    r.ondataavailable=function(e){ if(e.data.size) parts.push(e.data); }; r.start(); var t=setTimeout(end,60000);
-    return { stream:st, cancel:function(){ clearTimeout(t); end(); },
-      stop:function(){ return said=said||(async function(){ clearTimeout(t); end(); await over; var type=(r.mimeType||'audio/webm').split(';')[0], a, d;
-        try{ a=await fetch('api/listen?type='+encodeURIComponent(type),{method:'POST',body:new Blob(parts,{type:'text/plain'})}); d=await a.json(); }catch(e){ throw new Error('The app is not answering. Check the connection.'); }
+    if(parent===window) throw new Error('The microphone is not allowed here. Type instead.');
+    hush(); var id=String(Math.random()).slice(2), level=0, on, fail, got, lost, said;
+    var ready=new Promise(function(ok,no){ on=ok; fail=no; }), over=new Promise(function(ok,no){ got=ok; lost=no; }), send=function(what){ parent.postMessage({mic:id,do:what},'*'); };
+    over.catch(function(){});
+    addEventListener('message',function hear(e){ var d=e.data; if(e.source!==parent||!d||d.mic!==id) return;
+      if(d.on) on(); else if('level' in d) level=d.level;
+      else{ removeEventListener('message',hear); level=0; if(d.error) fail(new Error(d.error)); d.audio?got(d):lost(new Error('That was stopped.')); } });
+    send('start'); await ready;
+    return { level:function(){ return level; }, cancel:function(){ send('drop'); },
+      stop:function(){ return said=said||(async function(){ send('stop'); var g=await over, a, d;
+        try{ a=await fetch('api/listen?type='+encodeURIComponent(g.type),{method:'POST',body:new Blob([g.audio],{type:'text/plain'})}); d=await a.json(); }catch(e){ throw new Error('The app is not answering. Check the connection.'); }
         if(!a.ok) throw new Error(d.error||'That could not be heard. Try again.'); return d.text; })(); } };
   }
   window.Elvin={

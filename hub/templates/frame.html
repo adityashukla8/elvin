@@ -1,4 +1,4 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>{{ title }}</title>
 <link rel="icon" href="/static/icon.svg?v={{ asset_v }}" type="image/svg+xml"><link rel="stylesheet" href="/static/app.css?v={{ asset_v }}"></head>
-<body class="framed"><header><a href="{{ back }}">Back to Elvin</a><h1>{{ title }}</h1></header>{% if sample %}<p class="own">A sample to try. Only you see what you add, and it is cleared after two days.</p>{% endif %}
-<iframe src="{{ src }}" title="{{ title }}" sandbox="{{ sandbox }}" allow="{{ allow }}" allowfullscreen referrerpolicy="no-referrer"></iframe></body></html>
+<body class="framed"><header><a href="{{ back }}">Back to Elvin</a>{% if voice %}<button type="button" id="mic-on" hidden>Microphone on. Stop</button>{% endif %}<h1>{{ title }}</h1></header>{% if sample %}<p class="own">A sample to try. Only you see what you add, and it is cleared after two days.</p>{% endif %}
+<iframe src="{{ src }}" title="{{ title }}" sandbox="{{ sandbox }}" allow="{{ allow }}" allowfullscreen referrerpolicy="no-referrer"{% if voice %} data-voice{% endif %}></iframe>{% if voice %}<script src="/static/frame.js?v={{ asset_v }}"></script>{% endif %}</body></html>
